@@ -1,0 +1,23 @@
+# Gradle / Kotlin build output and caches
+.gradle/
+.kotlin/
+build/
+app/build/
+
+# Machine-specific SDK path
+local.properties
+
+# JVM heap dumps from out-of-memory crashes
+*.hprof
+
+# Android Studio: keep shared code style, ignore per-user state
+.idea/*
+!.idea/codeStyles/
+*.iml
+
+# Claude Code per-user permission settings
+.claude/settings.local.json
+
+# OS clutter
+.DS_Store
+Thumbs.db

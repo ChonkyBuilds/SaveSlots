@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Save icon (floppy disk) in cyan on dark background -->
+    <path
+        android:fillColor="#00CFFF"
+        android:pathData="M74,22H34a6,6 0,0 0,-6 6v52a6,6 0,0 0,6 6h40a6,6 0,0 0,6 -6V34L74,22zM54,76a10,10 0,1 1,10 -10,10 10,0 0,1 -10,10zM66,42H38V28H66V42z"/>
+</vector>

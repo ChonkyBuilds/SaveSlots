@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  RetroArch (all cores). Format: see drastic.xml
+  With "Sort saves by core" enabled, pick the core's subfolder (e.g. saves/Gambatte) as the base.
+-->
+<!-- Only systems whose cores keep a single .srm battery save; e.g. the 3DS Citra core does not. -->
+<emulator id="retroarch" name="RetroArch"
+          systems="gb gbc gba nes fds snes sfc nds n64 virtualboy genesis megadrive mastersystem gamegear sega32x segacd
+                   pcengine pcenginecd tg16 psx atari2600 atari7800 atarilynx ngp ngpc wonderswan wonderswancolor">
+    <esde emulator="RETROARCH"/>
+    <layout id="saves" label="RetroArch saves folder" base="/storage/emulated/0/RetroArch/saves">
+        <file path="{romName}.srm"/>
+        <file path="{romName}.rtc"/>
+    </layout>
+    <layout id="rom" label="Next to the ROM" base="{romDir}">
+        <file path="{romName}.srm"/>
+        <file path="{romName}.rtc"/>
+    </layout>
+</emulator>

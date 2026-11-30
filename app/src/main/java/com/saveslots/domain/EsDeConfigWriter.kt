@@ -1,0 +1,122 @@
+package com.saveslots.domain
+
+import android.content.ComponentName
+import com.saveslots.data.db.ProfileEntity
+import java.io.File
+
+/**
+ * Writes `ES-DE/custom_systems/es_systems.xml` and `es_find_rules.xml` so each profile appears
+ * as a `saveslots_*` alternative emulator in ES-DE.
+ *
+ * A custom `<system>` replaces ES-DE's bundled one entirely, so for systems the user hasn't
+ * customized we write a full copy of the bundled entry marked [MARKER] (regenerated on every
+ * write). Systems the user did customize are kept verbatim; only our commands are swapped.
+ * Edits are done on the text so the user's formatting and comments survive.
+ */
+class EsDeConfigWriter {
+
+    companion object {
+        const val MARKER = "<!-- Managed by SaveSlots: regenerated on every write, manual edits are lost -->"
+        const val EXTRA_PROFILE = "SS_PROFILE"
+        const val EXTRA_ROM_PATH = "ROM_PATH"
+        private const val INDENT = "        "
+        private val SYSTEM_BLOCK = Regex("""(?s)[ \t]*<system>.*?</system>[ \t]*\r?\n?""")
+        private val SYSTEM_NAME = Regex("""<name>\s*(.*?)\s*</name>""")
+        private val OUR_COMMAND = Regex("""[ \t]*<command[^>]*>[^<]*%EXTRA_$EXTRA_PROFILE%[^<]*</command>[ \t]*\r?\n?""")
+        private val OUR_RULE = Regex("""(?s)[ \t]*<emulator name="SAVESLOTS">.*?</emulator>[ \t]*\r?\n?""")
+        private const val BACKUP_SUFFIX = ".before-saveslots"
+    }
+
+    data class Result(val systemsFile: File, val systems: Int, val commands: Int, val backups: List<File>)
+
+    fun write(esdeDir: File, catalog: EsDeCatalog, profiles: List<ProfileEntity>): Result {
+        val dir = File(esdeDir, "custom_systems").apply { mkdirs() }
+        val backups = mutableListOf<File>()
+        val bySystem = profiles.groupBy { it.system }
+
+        // --- es_systems.xml
+        val systemsFile = File(dir, "es_systems.xml")
+        val existing = if (systemsFile.exists()) systemsFile.readText() else ""
+        backupOnce(systemsFile, "%EXTRA_$EXTRA_PROFILE%")?.let(backups::add)
+
+        val out = StringBuilder("<?xml version=\"1.0\"?>\n<systemList>\n")
+        val written = mutableSetOf<String>()
+        for (match in SYSTEM_BLOCK.findAll(existing)) {
+            val block = match.value
+            if (MARKER in block) continue                     // ours: regenerated below
+            val name = SYSTEM_NAME.find(block)?.groupValues?.get(1) ?: continue
+            val cleaned = block.replace(OUR_COMMAND, "")
+            val ours = bySystem[name].orEmpty().map(::commandXml)
+            out.append(insertBeforePlatform(cleaned, ours.joinToString("")))
+            if (!cleaned.endsWith("\n")) out.append('\n')
+            written += name
+        }
+        for ((system, ps) in bySystem) {
+            if (system in written) continue
+            val sys = catalog.system(system) ?: continue
+            out.append(managedBlock(sys, ps))
+            written += system
+        }
+        out.append("</systemList>\n")
+        systemsFile.writeText(out.toString())
+
+        // --- es_find_rules.xml
+        val rulesFile = File(dir, "es_find_rules.xml")
+        backupOnce(rulesFile, "name=\"SAVESLOTS\"")?.let(backups::add)
+        val ourRule = """    <emulator name="SAVESLOTS">
+        <rule type="androidpackage">
+            <entry>com.saveslots/.MainActivity</entry>
+        </rule>
+    </emulator>
+"""
+        val rules = if (rulesFile.exists()) rulesFile.readText().replace(OUR_RULE, "") else ""
+        rulesFile.writeText(
+            if ("</ruleList>" in rules) rules.replace("</ruleList>", "$ourRule</ruleList>")
+            else "<?xml version=\"1.0\"?>\n<ruleList>\n$ourRule</ruleList>\n"
+        )
+
+        return Result(systemsFile, bySystem.keys.count { it in written }, profiles.size, backups)
+    }
+
+    /** The command ES-DE runs: the emulator's own command, retargeted at SaveSlots. */
+    fun esdeCommand(p: ProfileEntity): String {
+        val pkg = ComponentName.unflattenFromString(p.targetComponent)?.packageName.orEmpty()
+        return EsDeCommand.EMULATOR_TOKEN.replace(p.command, "%EMULATOR_SAVESLOTS%")
+            // %ANDROIDPACKAGE% would otherwise resolve to SaveSlots' package (e.g. RetroArch core paths).
+            .replace("%ANDROIDPACKAGE%", pkg) +
+            " %EXTRA_$EXTRA_PROFILE%=${p.id} %EXTRA_$EXTRA_ROM_PATH%=%ROM%"
+    }
+
+    private fun commandXml(p: ProfileEntity) =
+        "$INDENT<command label=\"${escape(p.esdeLabel, attr = true)}\">${escape(esdeCommand(p))}</command>\n"
+
+    private fun managedBlock(sys: EsDeSystem, profiles: List<ProfileEntity>): String {
+        val lastCommand = sys.elements.indexOfLast { it.tag == "command" }
+        val sb = StringBuilder("    <system>\n$INDENT$MARKER\n")
+        sys.elements.forEachIndexed { i, e ->
+            val attrs = e.attrs.entries.joinToString("") { (k, v) -> " $k=\"${escape(v, attr = true)}\"" }
+            sb.append("$INDENT<${e.tag}$attrs>${escape(e.text)}</${e.tag}>\n")
+            if (i == lastCommand) profiles.forEach { sb.append(commandXml(it)) }
+        }
+        return sb.append("    </system>\n").toString()
+    }
+
+    private fun insertBeforePlatform(block: String, commands: String): String {
+        if (commands.isEmpty()) return block
+        val at = Regex("""[ \t]*<platform>""").find(block)?.range?.first
+            ?: Regex("""[ \t]*</system>""").find(block)!!.range.first
+        return block.substring(0, at) + commands + block.substring(at)
+    }
+
+    /** Keep a copy of a user-made file the first time we modify it. */
+    private fun backupOnce(file: File, ownMarker: String): File? {
+        val backup = File(file.path + BACKUP_SUFFIX)
+        if (!file.exists() || backup.exists() || ownMarker in file.readText()) return null
+        return file.copyTo(backup)
+    }
+
+    private fun escape(s: String, attr: Boolean = false): String {
+        val t = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return if (attr) t.replace("\"", "&quot;") else t
+    }
+}

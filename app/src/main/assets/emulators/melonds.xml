@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- melonDS (standalone). Format: see drastic.xml -->
+<emulator id="melonds" name="melonDS" systems="nds">
+    <esde emulator="MELONDS"/>
+    <esde emulator="MELONDS-NIGHTLY"/>
+    <layout id="rom" label="Next to the ROM" base="{romDir}">
+        <file path="{romName}.sav"/>
+        <file path="{romName}.ml*" optional="Save states"/>
+    </layout>
+    <layout id="folder" label="Separate saves folder" base="/storage/emulated/0/melonDS/saves">
+        <file path="{romName}.sav"/>
+    </layout>
+</emulator>

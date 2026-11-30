@@ -1,0 +1,98 @@
+package com.saveslots.ui
+
+import android.util.Log
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.saveslots.SaveSlotsApp
+import com.saveslots.data.model.LaunchRequest
+
+private const val ROUTE_SLOTS = "slots"
+private const val ROUTE_SETUP = "setup"
+
+/**
+ * [request] != null: ES-DE launched a game → slot picker (setup reachable via the gear).
+ * [request] == null: opened from the app icon → setup.
+ */
+@Composable
+fun SaveSlotsNavHost(
+    request: LaunchRequest?,
+    onFinish: () -> Unit
+) {
+    val navController = rememberNavController()
+    val context = LocalContext.current
+
+    NavHost(navController = navController, startDestination = if (request != null) ROUTE_SLOTS else ROUTE_SETUP) {
+        if (request != null) composable(ROUTE_SLOTS) {
+            val slotsVm: SaveSlotViewModel = viewModel()
+            LaunchedEffect(request) { slotsVm.init(request) }
+
+            // Relay the launch to the real emulator then close this Activity.
+            // On failure stay open so the error is visible.
+            LaunchedEffect(Unit) {
+                slotsVm.events.collect { event ->
+                    if (event is SaveSlotEvent.LaunchEmulator) {
+                        try {
+                            (context.applicationContext as SaveSlotsApp).emulatorLauncher
+                                .forward(context, request.forwardIntent, event.targetComponent)
+                            onFinish()
+                        } catch (e: Exception) {
+                            Log.e("SaveSlots", "Emulator launch failed", e)
+                            slotsVm.onLaunchFailed("Could not start emulator: ${e.message}")
+                        }
+                    }
+                }
+            }
+
+            val state by slotsVm.state.collectAsState()
+            SaveSlotScreen(
+                state = state,
+                onRequestLoad = slotsVm::requestLoadSlot,
+                onConfirmLoad = slotsVm::confirmLoadSlot,
+                onCancelLoad = slotsVm::cancelLoad,
+                onCreateSlot = slotsVm::createSlot,
+                onRenameSlot = slotsVm::renameSlot,
+                onDeleteSlot = slotsVm::deleteSlot,
+                onNavigateSettings = { navController.navigate(ROUTE_SETUP) },
+                onDismissError = slotsVm::clearError
+            )
+        }
+        composable(ROUTE_SETUP) {
+            SetupScreen(
+                vm = viewModel(),
+                onBack = if (request != null) ({ navController.popBackStack() }) else null
+            )
+        }
+    }
+}
+
+@Composable
+fun PermissionRationale(onGrant: () -> Unit) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(32.dp)
+        ) {
+            Text(
+                text = "Save Slots needs All Files Access to read and write emulator save files.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = onGrant) {
+                Text("Grant Permission")
+            }
+        }
+    }
+}

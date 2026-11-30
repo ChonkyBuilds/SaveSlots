@@ -1,0 +1,189 @@
+package com.saveslots.ui
+
+import android.app.Application
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.saveslots.SaveSlotsApp
+import com.saveslots.data.db.ProfileEntity
+import com.saveslots.data.db.SaveSlotEntity
+import com.saveslots.data.model.EmulatorDefinition
+import com.saveslots.data.model.GameInfo
+import com.saveslots.data.model.LaunchRequest
+import com.saveslots.domain.RomIdentity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.*
+
+data class SaveSlotUiState(
+    val isLoading: Boolean = true,
+    val gameInfo: GameInfo? = null,
+    val emulatorName: String? = null,
+    val slots: List<SaveSlotUi> = emptyList(),
+    val pendingSlot: SaveSlotUi? = null,   // slot awaiting load confirmation
+    val error: String? = null,
+    val isSwapping: Boolean = false        // true while capture/restore is in progress
+)
+
+data class SaveSlotUi(
+    val id: Long,
+    val name: String,
+    val createdAt: String,
+    val lastModifiedAt: String,
+    val isActive: Boolean,
+    val hasSave: Boolean             // false for new/empty slots
+)
+
+sealed class SaveSlotEvent {
+    data class LaunchEmulator(val targetComponent: String) : SaveSlotEvent()
+}
+
+class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val container = app as SaveSlotsApp
+    private val repo = container.repository
+    private val saveSets = container.saveSets
+
+    private val _state = MutableStateFlow(SaveSlotUiState())
+    val state: StateFlow<SaveSlotUiState> = _state.asStateFlow()
+
+    private val _events = MutableSharedFlow<SaveSlotEvent>()
+    val events: SharedFlow<SaveSlotEvent> = _events.asSharedFlow()
+
+    private val fmt = SimpleDateFormat("MMM dd, yyyy  HH:mm", Locale.getDefault())
+
+    // Set once by init(); a ViewModel outlives recompositions, so init runs only once.
+    private var profile: ProfileEntity? = null
+    private var definition: EmulatorDefinition? = null
+    private var rom: RomIdentity? = null
+
+    fun init(request: LaunchRequest) {
+        if (rom != null) return
+        viewModelScope.launch {
+            val p = container.profiles.get(request.profileId)
+            val def = p?.let { container.definitions.get(it.definitionId) }
+            if (p == null || def == null) {
+                _state.update {
+                    it.copy(isLoading = false, error = "Unknown emulator '${request.profileId}'. " +
+                        "Open SaveSlots from the app drawer and write the ES-DE configuration again.")
+                }
+                return@launch
+            }
+            val r = RomIdentity(File(request.romPath), p.system)
+            profile = p; definition = def; rom = r
+
+            val gameInfo = runCatching { container.metadataReader.getGameInfo(request.romPath, p.system) }.getOrNull()
+            _state.update { it.copy(gameInfo = gameInfo, emulatorName = p.sourceLabel) }
+
+            runCatching { withContext(Dispatchers.IO) { adoptExistingSave() } }
+                .onFailure { e -> _state.update { it.copy(error = e.message) } }
+
+            combine(repo.slotsForGame(r.gameKey), repo.gameFlow(r.gameKey)) { slots, game ->
+                slots.map { it.toUi(isActive = it.id == game?.activeSlotId) }
+            }.onEach { slotUis ->
+                _state.update { it.copy(isLoading = false, slots = slotUis) }
+            }.launchIn(viewModelScope)
+        }
+    }
+
+    /** First time a game is seen: keep an existing save as a slot rather than leaving it unowned. */
+    private suspend fun adoptExistingSave() {
+        val (p, def, r) = Triple(profile!!, definition!!, rom!!)
+        if (repo.slotsForGame(r.gameKey).first().isNotEmpty()) return
+        val entries = saveSets.resolve(p, def, r)
+        if (saveSets.hashLive(entries) == null) return
+        val id = repo.createSlot(r.gameKey, "Imported save")
+        repo.setSlotContent(id, saveSets.capture(entries, r.gameKey, id))
+        repo.setActiveSlot(r.gameKey, id)
+        Log.e(TAG, "Adopted existing save of ${r.gameKey} as slot $id")
+    }
+
+    fun requestLoadSlot(slot: SaveSlotUi) = _state.update { it.copy(pendingSlot = slot) }
+
+    fun cancelLoad() = _state.update { it.copy(pendingSlot = null) }
+
+    fun confirmLoadSlot() {
+        val target = _state.value.pendingSlot ?: return
+        val p = profile ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isSwapping = true, pendingSlot = null) }
+            try {
+                withContext(Dispatchers.IO) { syncAndSwap(target.id) }
+                delay(container.prefs.launchDelayMs.first().toLong())
+                _events.emit(SaveSlotEvent.LaunchEmulator(p.targetComponent))
+            } catch (e: Exception) {
+                Log.e(TAG, "Slot swap failed", e)
+                _state.update { it.copy(isSwapping = false, error = e.message ?: e.toString()) }
+            }
+        }
+    }
+
+    /**
+     * 1. Capture: if the live save differs from what the active slot holds, the game was played
+     *    since — store it in the active slot (or a new "Recovered" slot if none is active), so a
+     *    live save is never overwritten without being stored somewhere.
+     * 2. Swap: write the target slot to the live location (an empty slot clears it).
+     */
+    private suspend fun syncAndSwap(targetId: Long) {
+        val (p, def, r) = Triple(profile!!, definition!!, rom!!)
+        val key = r.gameKey
+        val entries = saveSets.resolve(p, def, r)
+        val live = saveSets.hashLive(entries)
+        val active = repo.activeSlotId(key)?.let { repo.slot(it) }
+
+        if (live != null && live != active?.contentHash) {
+            val ownerId = active?.id ?: repo.createSlot(key, "Recovered ${fmt.format(Date())}")
+            repo.setSlotContent(ownerId, saveSets.capture(entries, key, ownerId))
+            Log.e(TAG, "Captured live save of $key into slot $ownerId")
+        }
+
+        val target = repo.slot(targetId) ?: error("Slot no longer exists")
+        if (target.contentHash != live) {
+            saveSets.restore(entries, key, target.id)
+            Log.e(TAG, "Restored slot ${target.id} (${target.slotName}) of $key")
+        }
+        repo.setActiveSlot(key, target.id)
+    }
+
+    fun createSlot(name: String) {
+        val r = rom ?: return
+        viewModelScope.launch {
+            repo.createSlot(r.gameKey, name.ifBlank { "Slot ${_state.value.slots.size + 1}" })
+        }
+    }
+
+    fun renameSlot(slot: SaveSlotUi, newName: String) {
+        viewModelScope.launch { repo.renameSlot(slot.id, newName) }
+    }
+
+    fun deleteSlot(slot: SaveSlotUi) {
+        val r = rom ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { saveSets.deleteSlot(r.gameKey, slot.id) }
+            repo.deleteSlot(slot.id)
+        }
+    }
+
+    fun clearError() = _state.update { it.copy(error = null) }
+
+    fun onLaunchFailed(message: String) =
+        _state.update { it.copy(isSwapping = false, error = message) }
+
+    private fun SaveSlotEntity.toUi(isActive: Boolean) = SaveSlotUi(
+        id = id,
+        name = slotName,
+        createdAt = fmt.format(Date(createdAt)),
+        lastModifiedAt = fmt.format(Date(lastModifiedAt)),
+        isActive = isActive,
+        hasSave = contentHash != null
+    )
+
+    private companion object {
+        const val TAG = "SaveSlots"
+    }
+}

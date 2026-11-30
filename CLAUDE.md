@@ -1,0 +1,129 @@
+# SaveSlots
+
+## Dev workflow (quick reference)
+
+`dev.ps1` in the repo root wraps the whole loop (Windows/PowerShell; it sets `JAVA_HOME` to Android
+Studio's bundled JDK, since this Gradle/AGP version needs Java 17+):
+
+```powershell
+.\dev.ps1 pair <ip:pairPort> <code>   # one-time wireless-ADB pairing (usually auto-connects via mDNS after)
+.\dev.ps1 install                     # build → install → grant permission
+.\dev.ps1 fixture                     # fake DS game SSTest + fake DraStic saves (unfixture removes)
+.\dev.ps1 launch                      # simulate ES-DE launching through profile nds/drastic
+.\dev.ps1 inspect                     # list SaveSlots' stored slot files
+.\dev.ps1 screenshot shot.png         # grab the device screen
+```
+
+Use `-Rom` and `-Profile <system/slug>` to change the simulated launch (the profile must be enabled
+in setup). Test slot logic only with fake games — never real saves.
+
+## Purpose
+
+SaveSlots is an Android app that adds PSP-style named save slots to any retro emulator that runs under **EmulationStation Desktop Edition (ES-DE)**. Emulators natively offer one save file per game. This app sits between ES-DE and the emulator: ES-DE launches SaveSlots instead of the emulator directly, the user picks a slot, the app swaps the save files, then forwards the launch to the real emulator.
+
+### User flow
+1. **Setup** (open SaveSlots from the app drawer): confirm the ES-DE and ROMs folders, tick which
+   detected emulators to wrap per system, choose where each keeps its saves, then
+   **Write ES-DE configuration** and restart ES-DE.
+2. In ES-DE, pick a `saveslots_*` alternative emulator for a system or a single game.
+3. Launching a game starts SaveSlots (relayed by ES-DE) → carousel of named slots with ES-DE cover art.
+4. Loading a slot: capture the live save into the active slot if it changed → write the chosen slot to
+   the live location (an empty slot clears it) → relay ES-DE's launch intent to the real emulator.
+
+---
+
+## Architecture
+
+```
+app/src/main/
+├── java/com/saveslots/
+│   ├── SaveSlotsApp.kt              # Application — manual DI, singleton holders
+│   ├── MainActivity.kt              # Parses the ES-DE intent (SS_PROFILE, ROM_PATH); null → setup
+│   ├── data/
+│   │   ├── db/                      # Room: games, save_slots, profiles (SaveSlotEntity.kt, SaveSlotDao.kt)
+│   │   ├── model/                   # EmulatorDefinition (save layouts), LaunchRequest, GameInfo
+│   │   ├── preferences/AppPreferences.kt   # DataStore: ES-DE dir, ROM dir, launch delay
+│   │   └── repository/SaveSlotRepository.kt
+│   ├── domain/
+│   │   ├── EsDeCatalog.kt           # Reads es_systems.xml + es_find_rules.xml out of the ES-DE APK
+│   │   ├── EmulatorDetector.kt      # Installed apps → launch candidates (EXACT / FORK / GENERIC)
+│   │   ├── EsDeConfigWriter.kt      # Writes/merges ES-DE/custom_systems
+│   │   ├── EmulatorDefinitionLoader.kt  # Save definitions: assets/emulators + user dir
+│   │   ├── RomIdentity.kt           # {variables} for a ROM, incl. 3DS title ID from the header
+│   │   ├── SaveSetManager.kt        # Resolve / hash / capture / restore a save set
+│   │   ├── EsDeMetadataReader.kt    # gamelist.xml name + cover art
+│   │   └── EmulatorLauncher.kt      # Relays ES-DE's intent to the real emulator
+│   └── ui/
+│       ├── Navigation.kt            # ES-DE launch → slots; app icon → setup
+│       ├── SaveSlotScreen.kt / SaveSlotViewModel.kt   # Carousel + sync-and-swap logic
+│       ├── SetupScreen.kt / SetupViewModel.kt         # Folders, emulator profiles, write config
+│       └── theme/
+└── assets/emulators/                # Save definitions: drastic, melonds, retroarch, citra
+```
+
+### Key concepts
+- **Launching knows nothing about emulators.** ES-DE's bundled config is the knowledge base; the
+  detector matches installed apps to ES-DE commands: EXACT (package in find rules), FORK (unknown
+  package containing an activity class a rule names, e.g. a renamed Azahar build — packages ES-DE
+  knows are never treated as forks), GENERIC (app declares it can VIEW a content:// file).
+- **Profile** (`profiles` table, id like `nds/drastic`): one emulator enabled for one system — the
+  ES-DE command it was derived from, target activity, chosen save definition/layout/base folder.
+- **Save definition** (XML): where an emulator family keeps saves. A save is always a **set of files
+  and folders** relative to a base folder — no per-emulator code. Variables: `{romName}`, `{romFile}`,
+  `{romDir}`, `{system}`, `{titleId}`, `{titleIdLow}`, `{extdataId}` (3DS: from the NCSD/NCCH header at
+  0x108 / 0x118). The format is documented at the top of `assets/emulators/drastic.xml`; files in
+  `/storage/emulated/0/SaveSlots/emulators/` override or add definitions.
+- **Game identity** = system + ROM file name (`games.gameKey`, e.g. `nds/Game (USA).nds`).
+- **Sync uses content hashes, not timestamps.** Each slot stores the SHA-256 of its save set.
+  On load: live hash ≠ active slot's hash → capture into the active slot (or a new "Recovered" slot if
+  none is active), so a live save is never overwritten without being stored. First launch of a game
+  with an existing save adopts it as "Imported save". Saves are only captured on the *next* launch
+  through SaveSlots (it isn't running during play).
+
+### Internal save storage layout
+```
+filesDir/games/{system}/{romFile}/slots/{slotId}/{entryIndex}/...   (entryIndex = position in the layout)
+```
+
+### Database
+Room, `fallbackToDestructiveMigration()` while pre-release (schema changes wipe the DB).
+`games(gameKey, activeSlotId)`, `save_slots(id, gameKey, slotName, createdAt, lastModifiedAt, contentHash)`,
+`profiles(...)` — see `SaveSlotEntity.kt`.
+
+### ES-DE integration
+`EsDeConfigWriter` writes `ES-DE/custom_systems/es_find_rules.xml` (emulator `SAVESLOTS` →
+`com.saveslots/.MainActivity`) and `es_systems.xml`. For each enabled profile it adds:
+
+```
+<command label="saveslots_drastic">%EMULATOR_SAVESLOTS% %ACTIVITY_CLEAR_TASK% %ACTIVITY_CLEAR_TOP% %DATA%=%ROMSAF%
+  %EXTRA_SS_PROFILE%=nds/drastic %EXTRA_ROM_PATH%=%ROM%</command>
+```
+
+i.e. ES-DE's own command for the emulator with `%EMULATOR_X%` → `%EMULATOR_SAVESLOTS%` and
+`%ANDROIDPACKAGE%` → the real package, plus our two extras. Merge rules: systems the user hasn't
+customized get a full copy of the bundled `<system>` marked `Managed by SaveSlots` (regenerated each
+write); user-customized systems are kept verbatim with only our commands swapped; a user-made file is
+backed up once as `*.before-saveslots`.
+
+Facts verified on device:
+- A custom system entry **replaces** the bundled one, so the whole `<system>` must be copied.
+- ES-DE passes `%ROMSAF%` URIs **without** URI grants; emulators read them via their own persisted
+  ROM-folder access. Never add `FLAG_GRANT_*` when forwarding (we hold no grant → SecurityException).
+- ES-DE only reads custom_systems at startup; restart it after changes.
+- ES-DE on Android has no `%SYSTEM%` variable; the system is part of the profile id.
+- Some handhelds (e.g. Retroid Pocket) drop logcat lines below error level (and `uiautomator dump`
+  fails), so diagnostic logs use `Log.e`; drive UI tests with `input tap` + screenshots.
+
+### Permissions
+Requires `MANAGE_EXTERNAL_STORAGE` (Android 11+); the UI is gated behind a rationale screen
+(`MainActivity.hasPermission`, refreshed in `onResume`). The manifest's `<queries>` block (launcher
+apps) is required to see other installed apps (Android 11 package visibility). The folder picker is
+only used to obtain a path; file access goes through All Files Access.
+
+### Supported emulators
+| Definition | Covers (ES-DE names)                         | Save set |
+|------------|----------------------------------------------|----------|
+| `drastic`  | DRASTIC                                      | `DraStic/backup/{romName}.dsv` + `.sav` (+ optional `savestates/{romName}_*.dss`) |
+| `melonds`  | MELONDS, MELONDS-NIGHTLY                     | `{romDir}/{romName}.sav` (+ optional `.ml*` states), or a separate folder |
+| `retroarch`| RETROARCH (cartridge-style systems)          | `{romName}.srm` + `.rtc` in RetroArch/saves (pick the per-core subfolder) or next to the ROM |
+| `citra`    | AZAHAR, AZAHARPLUS, LIME3DS, CITRA, CITRA-CANARY | title save folder + extdata folder under the emulator's user folder, by title ID |
