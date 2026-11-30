@@ -32,6 +32,9 @@ class MainActivity : ComponentActivity() {
 
     private var hasPermission by mutableStateOf(false)
 
+    /** The current ES-DE game launch, or null for setup. Replaced by [onNewIntent]. */
+    private var request by mutableStateOf<LaunchRequest?>(null)
+
     // B / Escape → the same path as the system back gesture, so Compose BackHandlers see it.
     private val gamepad = GamepadDispatcher(onBack = { onBackPressedDispatcher.onBackPressed() })
 
@@ -44,7 +47,7 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hasPermission = Environment.isExternalStorageManager()
 
-        val request = parseIntent(intent)
+        request = parseIntent(intent)
         lifecycleScope.launch {
             (application as SaveSlotsApp).prefs.buttonMapping.collect { gamepad.mapping = it }
         }
@@ -62,10 +65,13 @@ class MainActivity : ComponentActivity() {
                     if (!hasPermission) {
                         com.saveslots.ui.PermissionRationale(onGrant = ::requestStoragePermission)
                     } else {
-                        SaveSlotsNavHost(
-                            request = request,
-                            onFinish = ::finish
-                        )
+                        // A new launch starts a fresh navigation graph (and fresh ViewModels).
+                        key(request) {
+                            SaveSlotsNavHost(
+                                request = request,
+                                onFinish = ::finish
+                            )
+                        }
                     }
                 }
             } }
@@ -88,6 +94,19 @@ class MainActivity : ComponentActivity() {
         gamepad.dispatch(event, ::dispatchToViews) || super.dispatchKeyEvent(event)
 
     private fun dispatchToViews(event: KeyEvent) = super.dispatchKeyEvent(event)
+
+    /**
+     * A launch while SaveSlots is already running (e.g. setup left open in the background) arrives
+     * here instead of creating a new Activity (launchMode singleTask). ES-DE commands without
+     * %ACTIVITY_CLEAR_TASK% (e.g. melonDS) would otherwise just bring the old screen back.
+     * Launcher-icon intents are ignored, so they don't discard an open slot picker.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val newRequest = parseIntent(intent) ?: return
+        setIntent(intent)   // so a recreation (e.g. after a config change) sees this launch
+        request = newRequest
+    }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)

@@ -113,6 +113,10 @@ Facts verified on device:
   ROM-folder access. Never add `FLAG_GRANT_*` when forwarding (we hold no grant → SecurityException).
 - ES-DE only reads custom_systems at startup; restart it after changes.
 - ES-DE on Android has no `%SYSTEM%` variable; the system is part of the profile id.
+- Not every ES-DE command has `%ACTIVITY_CLEAR_TASK%` (melonDS doesn't). Without it, launching while
+  SaveSlots sits in the background just brings the old task (e.g. setup) to the front and drops the
+  intent. Hence `launchMode="singleTask"` + `MainActivity.onNewIntent`. Don't add the clear flags to
+  our commands instead: `EmulatorLauncher` forwards them to the emulator.
 - The first D-pad DOWN after a touch is consumed by Android to leave touch mode and never reaches
   the app (not even pre-IME); only its UP arrives. `GamepadDispatcher` treats such an orphaned UP
   as the press.
