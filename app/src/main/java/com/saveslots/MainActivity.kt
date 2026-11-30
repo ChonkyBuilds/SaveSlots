@@ -4,25 +4,36 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
 import com.saveslots.data.model.LaunchRequest
 import com.saveslots.domain.EsDeConfigWriter
 import com.saveslots.ui.SaveSlotsNavHost
+import com.saveslots.ui.input.GamepadDispatcher
+import com.saveslots.ui.input.LocalGamepad
+import kotlinx.coroutines.launch
 import com.saveslots.ui.theme.SaveSlotsTheme
 
 class MainActivity : ComponentActivity() {
 
     private var hasPermission by mutableStateOf(false)
+
+    // B / Escape → the same path as the system back gesture, so Compose BackHandlers see it.
+    private val gamepad = GamepadDispatcher(onBack = { onBackPressedDispatcher.onBackPressed() })
 
     private val storagePermLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -34,9 +45,19 @@ class MainActivity : ComponentActivity() {
         hasPermission = Environment.isExternalStorageManager()
 
         val request = parseIntent(intent)
+        lifecycleScope.launch {
+            (application as SaveSlotsApp).prefs.buttonMapping.collect { gamepad.mapping = it }
+        }
 
-        setContent {
-            SaveSlotsTheme {
+        val compose = ComposeView(this).apply { setContent {
+            // Keep the Compose root focused even in touch mode, so key events always travel the
+            // focus path through KeyRoot below (pre-IME dispatch follows focus).
+            val rootView = LocalView.current
+            LaunchedEffect(rootView) {
+                rootView.isFocusableInTouchMode = true
+                rootView.requestFocus()
+            }
+            SaveSlotsTheme { CompositionLocalProvider(LocalGamepad provides gamepad) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (!hasPermission) {
                         com.saveslots.ui.PermissionRationale(onGrant = ::requestStoragePermission)
@@ -47,8 +68,30 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
-            }
-        }
+            } }
+        } }
+        setContentView(KeyRoot().apply { addView(compose) })
+    }
+
+    /**
+     * Controller keys are taken in the *pre-IME* stage, the first one apps can hook, so they never
+     * trigger focus moves or other view handling first. Think of it as a Qt event filter installed
+     * on the window's root widget.
+     */
+    private inner class KeyRoot : FrameLayout(this@MainActivity) {
+        override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean =
+            gamepad.dispatch(event, ::dispatchToViews) || super.dispatchKeyEventPreIme(event)
+    }
+
+    /** Fallback for when no view has focus (so the pre-IME path above isn't taken). */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        gamepad.dispatch(event, ::dispatchToViews) || super.dispatchKeyEvent(event)
+
+    private fun dispatchToViews(event: KeyEvent) = super.dispatchKeyEvent(event)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) gamepad.focusedSince = SystemClock.uptimeMillis()
     }
 
     override fun onResume() {

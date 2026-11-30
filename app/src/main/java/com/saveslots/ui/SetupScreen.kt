@@ -7,21 +7,34 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.saveslots.ui.input.*
 import com.saveslots.ui.theme.*
 
 @Composable
@@ -39,7 +52,18 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
     }
 
     var showAddApp by remember { mutableStateOf(false) }
+    var showButtonWizard by remember { mutableStateOf(false) }
+    // Compose's D-pad focus search prefers a focusable already on screen over laying out more list
+    // rows, so the back arrow / Write button only take focus once the list's first / last row shows.
+    val listState = rememberLazyListState()
+    val listAtStart by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    val listAtEnd by remember {
+        derivedStateOf { listState.layoutInfo.run { visibleItemsInfo.lastOrNull()?.index == totalItemsCount - 1 } }
+    }
 
+    // Controller navigation here is plain Compose focus: the D-pad moves between focusable rows
+    // (each shows a ring via focusRing), A clicks, B goes back. See ui/input/Gamepad.kt.
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -49,7 +73,10 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
             Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (onBack != null) IconButton(onClick = onBack) {
+            if (onBack != null) IconButton(
+                onClick = onBack,
+                modifier = Modifier.focusProperties { canFocus = listAtStart }
+            ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
             } else Spacer(Modifier.width(16.dp))
             Text("SaveSlots setup", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
@@ -68,6 +95,7 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
 
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
+            state = listState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -102,32 +130,49 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
                 }
             }
             item {
-                OutlinedButton(onClick = { showAddApp = true }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { showAddApp = true }, modifier = Modifier.fillMaxWidth().focusRing(CircleShape)) {
                     Text("Add another app (e.g. a custom emulator build)…", color = AccentCyan)
                 }
             }
             item {
                 Section("3 · Behaviour") {
-                    var delay by remember(state.launchDelayMs) { mutableStateOf(state.launchDelayMs.toString()) }
-                    OutlinedTextField(
-                        value = delay, onValueChange = { delay = it }, singleLine = true,
-                        label = { Text("Delay before launching the emulator (ms)") },
-                        colors = fieldColors(), modifier = Modifier.fillMaxWidth(),
-                        trailingIcon = {
-                            if (delay != state.launchDelayMs.toString()) TextButton(onClick = {
-                                delay.toIntOrNull()?.let(vm::setLaunchDelay)
-                            }) { Text("Save", color = AccentCyan) }
-                        }
+                    DelayStepper(state.launchDelayMs, vm::setLaunchDelay)
+                }
+            }
+            item {
+                Section("4 · Controller") {
+                    val mapping = LocalGamepad.current.mapping
+                    Text(
+                        "Standard controllers work automatically. If A and B (or X and Y) are swapped " +
+                            "on yours, or buttons don't respond, configure them here.",
+                        style = MaterialTheme.typography.bodySmall, color = TextSecondary
                     )
+                    Text(
+                        listOf("A" to mapping.a, "B" to mapping.b, "X" to mapping.x, "Y" to mapping.y)
+                            .joinToString("   ") { (l, c) -> "$l = ${ButtonMapping.keyName(c)}" },
+                        color = TextPrimary, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { showButtonWizard = true }, modifier = Modifier.focusRing(CircleShape)) {
+                            Text("Configure buttons…", color = AccentCyan)
+                        }
+                        // Always shown: removing the focused button would throw focus somewhere random.
+                        TextButton(onClick = { vm.setButtonMapping(null) }, modifier = Modifier.focusRing(CircleShape)) {
+                            Text("Reset to default", color = TextSecondary)
+                        }
+                    }
                 }
             }
         }
 
+        PadHints("A" to "Select", "B" to if (onBack != null) "Back" else "Exit", "L" to "Page up", "R" to "Page down",
+            modifier = Modifier.padding(top = 8.dp))
         Button(
             onClick = vm::writeConfig,
             enabled = state.problem == null,
             colors = ButtonDefaults.buttonColors(containerColor = if (state.needsWrite) AccentGold else AccentCyan),
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).focusRing(CircleShape)
+                .focusProperties { canFocus = listAtEnd }
         ) {
             Text(
                 if (state.needsWrite) "Write ES-DE configuration (changes pending)" else "Write ES-DE configuration",
@@ -142,12 +187,91 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
     }
 
     state.message?.let { msg ->
-        AlertDialog(
-            onDismissRequest = vm::clearMessage,
-            containerColor = CardSurface,
-            text = { Text(msg, color = TextPrimary) },
-            confirmButton = { TextButton(onClick = vm::clearMessage) { Text("OK", color = AccentCyan) } }
+        PadConfirmDialog(
+            title = "SaveSlots", text = msg, confirmLabel = "OK", dismissLabel = null,
+            onConfirm = vm::clearMessage, onDismiss = vm::clearMessage
         )
+    }
+
+    if (showButtonWizard) {
+        ButtonWizard(
+            onDone = { vm.setButtonMapping(it); showButtonWizard = false },
+            onCancel = { showButtonWizard = false }
+        )
+    }
+    } // Box
+}
+
+/** Asks for each face button in turn and records the keycode it sends. */
+@Composable
+private fun ButtonWizard(onDone: (ButtonMapping) -> Unit, onCancel: () -> Unit) {
+    val labels = listOf("A (confirm)", "B (back)", "X", "Y")
+    val codes = remember { mutableStateListOf<Int>() }
+    var warning by remember { mutableStateOf<String?>(null) }
+
+    PadCapture { code ->
+        if (code in codes) {
+            warning = "${ButtonMapping.keyName(code)} is already used — press a different button."
+            return@PadCapture
+        }
+        warning = null
+        codes += code
+        if (codes.size == labels.size) onDone(ButtonMapping(codes[0], codes[1], codes[2], codes[3]))
+    }
+    PadOverlay(onDismiss = onCancel) {
+        Text("Configure buttons", color = TextPrimary, style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(12.dp))
+        labels.forEachIndexed { i, label ->
+            val value = codes.getOrNull(i)?.let(ButtonMapping::keyName)
+            Text(
+                (if (i == codes.size) "▶ " else "   ") + "$label:  ${value ?: if (i == codes.size) "press it now" else "…"}",
+                color = if (i == codes.size) AccentCyan else TextPrimary,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+        warning?.let { Spacer(Modifier.height(8.dp)); Text(it, color = AccentGold) }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Press the button with that label on your controller.",
+            color = TextSecondary, style = MaterialTheme.typography.bodySmall
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onCancel) { Text("Cancel", color = TextSecondary) }
+        }
+    }
+}
+
+/** Launch delay as a stepper: ◀▶ adjust it when focused (a text field is unusable with a controller). */
+@Composable
+private fun DelayStepper(ms: Int, onChange: (Int) -> Unit) {
+    fun step(d: Int) = onChange((ms + d).coerceIn(0, 5000))
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRing()
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    Key.DirectionLeft -> { step(-100); true }
+                    Key.DirectionRight -> { step(100); true }
+                    else -> false
+                }
+            }
+            .focusable()
+            .padding(4.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Delay before launching the emulator", color = TextPrimary)
+            Text("◀ ▶ to adjust", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+        }
+        IconButton(onClick = { step(-100) }, modifier = Modifier.focusProperties { canFocus = false }) {
+            Icon(Icons.Default.Remove, contentDescription = "Less", tint = AccentCyan)
+        }
+        Text("$ms ms", color = TextPrimary, modifier = Modifier.widthIn(min = 64.dp))
+        IconButton(onClick = { step(100) }, modifier = Modifier.focusProperties { canFocus = false }) {
+            Icon(Icons.Default.Add, contentDescription = "More", tint = AccentCyan)
+        }
     }
 }
 
@@ -160,11 +284,18 @@ private fun OptionCard(o: OptionUi, vm: SetupViewModel, pickFolder: ((String) ->
             .background(CardSurface, RoundedCornerShape(10.dp))
             .padding(10.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        val canToggle = o.enabled || o.definitionName != null
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().focusRing().toggleable(
+                value = o.enabled, enabled = canToggle, role = Role.Checkbox,
+                onValueChange = { vm.setEnabled(o.profileId, it) }
+            )
+        ) {
             Checkbox(
                 checked = o.enabled,
-                onCheckedChange = { vm.setEnabled(o.profileId, it) },
-                enabled = o.enabled || o.definitionName != null,
+                onCheckedChange = null,   // the whole row toggles (one focus stop per row)
+                enabled = canToggle,
                 colors = CheckboxDefaults.colors(checkedColor = ActiveGreen)
             )
             Column(Modifier.weight(1f)) {
@@ -198,8 +329,14 @@ private fun OptionCard(o: OptionUi, vm: SetupViewModel, pickFolder: ((String) ->
             FolderRow("Save folder", dir) { pickFolder { vm.setBaseDir(o.profileId, it) } }
         }
         o.optionals.forEach { opt ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = opt.enabled, onCheckedChange = { vm.setOptional(o.profileId, opt.index, it) })
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().focusRing().toggleable(
+                    value = opt.enabled, role = Role.Checkbox,
+                    onValueChange = { vm.setOptional(o.profileId, opt.index, it) }
+                )
+            ) {
+                Checkbox(checked = opt.enabled, onCheckedChange = null)
                 Text("Include ${opt.label.lowercase()}", color = TextPrimary)
             }
         }
@@ -210,6 +347,10 @@ private fun OptionCard(o: OptionUi, vm: SetupViewModel, pickFolder: ((String) ->
 @Composable
 private fun AddAppDialog(state: SetupUiState, onAdd: (String, String) -> Unit, onDismiss: () -> Unit) {
     var system by remember { mutableStateOf(state.systems.firstOrNull()?.name) }
+    // AlertDialog is its own window: controller input there uses Android's default fallbacks
+    // (A = click, B = back) and Compose focus, so give it a starting focus and visible rings.
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CardSurface,
@@ -218,8 +359,11 @@ private fun AddAppDialog(state: SetupUiState, onAdd: (String, String) -> Unit, o
             Column {
                 Label("Platform")
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    state.systems.forEach { s ->
-                        FilterChip(selected = s.name == system, onClick = { system = s.name }, label = { Text(s.name) })
+                    state.systems.forEachIndexed { i, s ->
+                        FilterChip(
+                            selected = s.name == system, onClick = { system = s.name }, label = { Text(s.name) },
+                            modifier = if (i == 0) Modifier.focusRequester(firstFocus) else Modifier
+                        )
                     }
                 }
                 Label("App")
@@ -227,6 +371,7 @@ private fun AddAppDialog(state: SetupUiState, onAdd: (String, String) -> Unit, o
                     items(state.apps, key = { it.packageName }) { app ->
                         Column(
                             Modifier.fillMaxWidth()
+                                .focusRing()
                                 .clickable(enabled = system != null) { onAdd(system!!, app.packageName) }
                                 .padding(vertical = 6.dp)
                         ) {
@@ -254,19 +399,25 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 
 @Composable
 private fun FolderRow(label: String, path: String, onChange: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().focusRing().clickable(onClick = onChange).padding(4.dp)
+    ) {
         Column(Modifier.weight(1f)) {
             Text(label, color = TextPrimary)
             Text(path, color = TextSecondary, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
         }
-        TextButton(onClick = onChange) { Text("Change", color = AccentCyan) }
+        Text("Change", color = AccentCyan, modifier = Modifier.padding(horizontal = 8.dp))
     }
 }
 
 @Composable
 private fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        RadioButton(selected = selected, onClick = onClick)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().focusRing().selectable(selected, role = Role.RadioButton, onClick = onClick)
+    ) {
+        RadioButton(selected = selected, onClick = null)
         Text(label, color = TextPrimary)
     }
 }
@@ -282,13 +433,6 @@ private fun Banner(text: String) {
         modifier = Modifier.fillMaxWidth().background(DangerRed.copy(alpha = 0.3f), RoundedCornerShape(8.dp)).padding(12.dp)
     )
 }
-
-@Composable
-private fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = AccentCyan, unfocusedBorderColor = CardBorder,
-    focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary,
-    focusedLabelColor = AccentCyan, unfocusedLabelColor = TextSecondary
-)
 
 /** content://…/tree/primary%3ADraStic%2Fbackup → /storage/emulated/0/DraStic/backup */
 private fun treeUriToPath(uri: Uri): String? {

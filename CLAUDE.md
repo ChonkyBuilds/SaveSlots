@@ -57,6 +57,8 @@ app/src/main/
 │       ├── Navigation.kt            # ES-DE launch → slots; app icon → setup
 │       ├── SaveSlotScreen.kt / SaveSlotViewModel.kt   # Carousel + sync-and-swap logic
 │       ├── SetupScreen.kt / SetupViewModel.kt         # Folders, emulator profiles, write config
+│       ├── input/Gamepad.kt         # Controller: keycode → PadButton mapping, dispatcher, PadHandler
+│       ├── input/PadUi.kt           # Button hints, in-window dialogs, on-screen keyboard, focusRing
 │       └── theme/
 └── assets/emulators/                # Save definitions: drastic, melonds, retroarch, citra
 ```
@@ -111,8 +113,25 @@ Facts verified on device:
   ROM-folder access. Never add `FLAG_GRANT_*` when forwarding (we hold no grant → SecurityException).
 - ES-DE only reads custom_systems at startup; restart it after changes.
 - ES-DE on Android has no `%SYSTEM%` variable; the system is part of the profile id.
+- The first D-pad DOWN after a touch is consumed by Android to leave touch mode and never reaches
+  the app (not even pre-IME); only its UP arrives. `GamepadDispatcher` treats such an orphaned UP
+  as the press.
+- Compose `AlertDialog` is a separate window: its keys never reach `MainActivity`, so controller-driven
+  dialogs are in-window overlays (`PadOverlay`).
 - Some handhelds (e.g. Retroid Pocket) drop logcat lines below error level (and `uiautomator dump`
   fails), so diagnostic logs use `Log.e`; drive UI tests with `input tap` + screenshots.
+
+### Controller input
+`MainActivity` routes every key through `GamepadDispatcher` in the pre-IME stage. Logical buttons
+are named by label (A = confirm, B = back); `ButtonMapping` holds the keycodes for A/B/X/Y
+(standard Android codes by default, changed by the setup wizard, stored in DataStore). B is always
+system back, so overlays close via `BackHandler`. A key not consumed pre-IME arrives again (same
+`KeyEvent` object) at `Activity.dispatchKeyEvent`; the dispatcher ignores that second delivery.
+Two styles:
+- **Slot picker:** explicit `PadHandler` (◀▶/L/R carousel, A load/new, Y rename, X delete, Start
+  settings). The most recently registered handler (topmost overlay) takes all input.
+- **Setup:** plain Compose focus navigation; rows are single focus stops with `focusRing()`; A is
+  translated to DPAD_CENTER, L/R page by 5 rows. Test with `adb shell input gamepad keyevent KEYCODE_BUTTON_A`.
 
 ### Permissions
 Requires `MANAGE_EXTERNAL_STORAGE` (Android 11+); the UI is gated behind a rationale screen

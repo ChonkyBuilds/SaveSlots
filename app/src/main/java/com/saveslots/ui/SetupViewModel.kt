@@ -12,6 +12,7 @@ import com.saveslots.domain.InstalledApp
 import com.saveslots.domain.MatchKind
 import com.saveslots.domain.RomIdentity
 import com.saveslots.domain.SaveResolveException
+import com.saveslots.ui.input.ButtonMapping
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -258,6 +259,9 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
     fun setLaunchDelay(ms: Int) = viewModelScope.launch {
         prefs.setLaunchDelayMs(ms); _state.update { it.copy(launchDelayMs = ms) }
     }
+
+    /** null = back to the standard Android gamepad codes. */
+    fun setButtonMapping(m: ButtonMapping?) = viewModelScope.launch { prefs.setButtonMapping(m) }
 
     fun writeConfig() = viewModelScope.launch {
         val cat = catalog ?: return@launch

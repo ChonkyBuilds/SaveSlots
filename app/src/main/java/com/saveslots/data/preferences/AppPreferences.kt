@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
+import com.saveslots.ui.input.ButtonMapping
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -15,6 +16,7 @@ class AppPreferences(private val context: Context) {
         private val KEY_ESDE_DIR = stringPreferencesKey("esde_dir")
         private val KEY_ROM_DIR = stringPreferencesKey("rom_dir")
         private val KEY_LAUNCH_DELAY_MS = intPreferencesKey("launch_delay_ms")
+        private val KEY_BUTTON_MAPPING = stringPreferencesKey("button_mapping")
 
         const val DEFAULT_ESDE_DIR = "/storage/emulated/0/ES-DE"
         const val DEFAULT_ROM_DIR = "/storage/emulated/0/ROMs"
@@ -27,7 +29,12 @@ class AppPreferences(private val context: Context) {
         it[KEY_LAUNCH_DELAY_MS] ?: DEFAULT_LAUNCH_DELAY_MS
     }
 
+    val buttonMapping: Flow<ButtonMapping> = context.dataStore.data.map { ButtonMapping.parse(it[KEY_BUTTON_MAPPING]) }
+
     suspend fun setEsdeDir(path: String) = context.dataStore.edit { it[KEY_ESDE_DIR] = path }
     suspend fun setRomDir(path: String) = context.dataStore.edit { it[KEY_ROM_DIR] = path }
     suspend fun setLaunchDelayMs(ms: Int) = context.dataStore.edit { it[KEY_LAUNCH_DELAY_MS] = ms }
+    suspend fun setButtonMapping(m: ButtonMapping?) = context.dataStore.edit {
+        if (m == null) it.remove(KEY_BUTTON_MAPPING) else it[KEY_BUTTON_MAPPING] = m.serialize()
+    }
 }

@@ -6,6 +6,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.focus.focusRequester
+import com.saveslots.ui.input.focusRing
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -90,7 +93,10 @@ fun PermissionRationale(onGrant: () -> Unit) {
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = onGrant) {
+            // Focused up front so a controller's A button presses it.
+            val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            Button(onClick = onGrant, modifier = Modifier.focusRequester(focus).focusRing(CircleShape)) {
                 Text("Grant Permission")
             }
         }

@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -23,7 +24,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import coil.compose.AsyncImage
+import com.saveslots.ui.input.*
 import com.saveslots.ui.theme.*
+import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -44,6 +47,39 @@ fun SaveSlotScreen(
     var slotToDelete by remember { mutableStateOf<SaveSlotUi?>(null) }
 
     val allItems = state.slots + listOf(null) // null = "New Slot" card
+    val pagerState = rememberPagerState(pageCount = { allItems.size })
+    val scope = rememberCoroutineScope()
+
+    // Slots arrive asynchronously, so start on the active slot once they first show up.
+    var positioned by remember { mutableStateOf(false) }
+    LaunchedEffect(state.slots) {
+        if (!positioned && state.slots.isNotEmpty()) {
+            positioned = true
+            pagerState.scrollToPage(state.slots.indexOfFirst { it.isActive }.coerceAtLeast(0))
+        }
+    }
+
+    // Controller: the carousel is driven directly (no focus involved). The overlays below register
+    // their own PadHandler later, so they take over input while shown.
+    PadHandler { button ->
+        if (state.isSwapping) return@PadHandler
+        if (state.error != null) {
+            if (button == PadButton.A) onDismissError()
+            return@PadHandler
+        }
+        val page = pagerState.targetPage   // not currentPage: rapid presses keep stepping
+        val current = allItems.getOrNull(page)
+        fun go(to: Int) = scope.launch { pagerState.animateScrollToPage(to.coerceIn(0, allItems.lastIndex)) }
+        when (button) {
+            PadButton.Left, PadButton.L -> go(page - 1)
+            PadButton.Right, PadButton.R -> go(page + 1)
+            PadButton.A -> if (current == null) showNewSlotDialog = true else onRequestLoad(current)
+            PadButton.Y -> current?.let { slotToRename = it }
+            PadButton.X -> current?.let { slotToDelete = it }
+            PadButton.Start, PadButton.Select -> onNavigateSettings()
+            else -> {}
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -71,90 +107,91 @@ fun SaveSlotScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onNavigateSettings) {
+                if (LocalGamepad.current.padActive) PadGlyph("START")
+                // Touch only (Start opens settings); unfocusable so it never shows a focus highlight.
+                IconButton(onClick = onNavigateSettings, modifier = Modifier.focusProperties { canFocus = false }) {
                     Icon(Icons.Default.Settings, contentDescription = "Settings", tint = TextSecondary)
                 }
             }
 
-            // Cover art
+            // Cover art: takes whatever height is left, so the carousel and hints fit short screens.
             CoverArtSection(
                 coverPath = state.gameInfo?.coverArtPath,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(200.dp)
+                    .weight(1f)
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Slot carousel
-            if (allItems.isNotEmpty()) {
-                val pagerState = rememberPagerState(
-                    initialPage = state.slots.indexOfFirst { it.isActive }.coerceAtLeast(0),
-                    pageCount = { allItems.size }
-                )
+            HorizontalPager(
+                state = pagerState,
+                contentPadding = PaddingValues(horizontal = 72.dp),
+                pageSpacing = 12.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(180.dp)
+            ) { page ->
+                val offset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                val scale = lerp(0.80f, 1f, 1f - offset.absoluteValue.coerceIn(0f, 1f))
+                val alpha = lerp(0.45f, 1f, 1f - offset.absoluteValue.coerceIn(0f, 1f))
 
-                HorizontalPager(
-                    state = pagerState,
-                    contentPadding = PaddingValues(horizontal = 72.dp),
-                    pageSpacing = 12.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp)
-                ) { page ->
-                    val offset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                    val scale = lerp(0.80f, 1f, 1f - offset.absoluteValue.coerceIn(0f, 1f))
-                    val alpha = lerp(0.45f, 1f, 1f - offset.absoluteValue.coerceIn(0f, 1f))
-
-                    val item = allItems[page]
-                    if (item == null) {
-                        NewSlotCard(
-                            onClick = { showNewSlotDialog = true },
-                            modifier = Modifier
-                                .graphicsLayer { scaleX = scale; scaleY = scale }
-                                .alpha(alpha)
-                                .fillMaxHeight()
-                        )
-                    } else {
-                        SlotCard(
-                            slot = item,
-                            isCenter = page == pagerState.currentPage,
-                            onLoad = { onRequestLoad(item) },
-                            onRename = { slotToRename = item },
-                            onDelete = { slotToDelete = item },
-                            modifier = Modifier
-                                .graphicsLayer { scaleX = scale; scaleY = scale }
-                                .alpha(alpha)
-                                .fillMaxHeight()
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Pager dots
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    repeat(allItems.size) { i ->
-                        val selected = i == pagerState.currentPage
-                        Box(
-                            modifier = Modifier
-                                .padding(2.dp)
-                                .size(if (selected) 8.dp else 5.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(if (selected) AccentCyan else CardBorder)
-                        )
-                    }
-                }
-
-                // Detail panel for selected slot
-                Spacer(modifier = Modifier.height(12.dp))
-                val selected = allItems.getOrNull(pagerState.currentPage)
-                if (selected != null) {
-                    SlotDetailPanel(slot = selected, modifier = Modifier.padding(horizontal = 24.dp))
+                val item = allItems[page]
+                if (item == null) {
+                    NewSlotCard(
+                        isCenter = page == pagerState.currentPage,
+                        onClick = { showNewSlotDialog = true },
+                        modifier = Modifier
+                            .graphicsLayer { scaleX = scale; scaleY = scale }
+                            .alpha(alpha)
+                            .fillMaxHeight()
+                    )
+                } else {
+                    SlotCard(
+                        slot = item,
+                        isCenter = page == pagerState.currentPage,
+                        onLoad = { onRequestLoad(item) },
+                        onRename = { slotToRename = item },
+                        onDelete = { slotToDelete = item },
+                        modifier = Modifier
+                            .graphicsLayer { scaleX = scale; scaleY = scale }
+                            .alpha(alpha)
+                            .fillMaxHeight()
+                    )
                 }
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Pager dots
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                repeat(allItems.size) { i ->
+                    val selected = i == pagerState.currentPage
+                    Box(
+                        modifier = Modifier
+                            .padding(2.dp)
+                            .size(if (selected) 8.dp else 5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) AccentCyan else CardBorder)
+                    )
+                }
+            }
+
+            val onSlot = allItems.getOrNull(pagerState.currentPage) != null
+            PadHints(
+                *listOfNotNull(
+                    "◀▶" to "Choose",
+                    "A" to if (onSlot) "Load" else "New slot",
+                    if (onSlot) "Y" to "Rename" else null,
+                    if (onSlot) "X" to "Delete" else null,
+                    "B" to "Back to ES-DE"
+                ).toTypedArray(),
+                modifier = Modifier.navigationBarsPadding().padding(top = 8.dp, bottom = 12.dp)
+            )
         }
 
         // Loading overlay while swapping saves
@@ -178,34 +215,20 @@ fun SaveSlotScreen(
 
         // Confirm load dialog
         if (state.pendingSlot != null) {
-            AlertDialog(
-                onDismissRequest = onCancelLoad,
-                containerColor = CardSurface,
-                title = { Text("Load Save Slot", color = TextPrimary) },
-                text = {
-                    Text(
-                        "Load \"${state.pendingSlot.name}\"?\n\nThe current save will be backed up first.",
-                        color = TextSecondary
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = onConfirmLoad) {
-                        Text("Load", color = AccentCyan)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = onCancelLoad) {
-                        Text("Cancel", color = TextSecondary)
-                    }
-                }
+            PadConfirmDialog(
+                title = "Load Save Slot",
+                text = "Load \"${state.pendingSlot.name}\"?\n\nThe current save will be backed up first.",
+                confirmLabel = "Load",
+                onConfirm = onConfirmLoad,
+                onDismiss = onCancelLoad
             )
         }
 
         // New slot dialog
         if (showNewSlotDialog) {
-            NameInputDialog(
+            PadTextInput(
                 title = "New Save Slot",
-                placeholder = "Slot name",
+                initial = "Slot ${state.slots.size + 1}",
                 onConfirm = { name -> onCreateSlot(name); showNewSlotDialog = false },
                 onDismiss = { showNewSlotDialog = false }
             )
@@ -213,9 +236,9 @@ fun SaveSlotScreen(
 
         // Rename dialog
         slotToRename?.let { slot ->
-            NameInputDialog(
+            PadTextInput(
                 title = "Rename Slot",
-                placeholder = slot.name,
+                initial = slot.name,
                 onConfirm = { name -> onRenameSlot(slot, name); slotToRename = null },
                 onDismiss = { slotToRename = null }
             )
@@ -223,21 +246,13 @@ fun SaveSlotScreen(
 
         // Delete confirm dialog
         slotToDelete?.let { slot ->
-            AlertDialog(
-                onDismissRequest = { slotToDelete = null },
-                containerColor = CardSurface,
-                title = { Text("Delete Slot", color = TextPrimary) },
-                text = { Text("Delete \"${slot.name}\"? This cannot be undone.", color = TextSecondary) },
-                confirmButton = {
-                    TextButton(onClick = { onDeleteSlot(slot); slotToDelete = null }) {
-                        Text("Delete", color = DangerRed)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { slotToDelete = null }) {
-                        Text("Cancel", color = TextSecondary)
-                    }
-                }
+            PadConfirmDialog(
+                title = "Delete Slot",
+                text = "Delete \"${slot.name}\"? This cannot be undone.",
+                confirmLabel = "Delete",
+                confirmColor = DangerRed,
+                onConfirm = { onDeleteSlot(slot); slotToDelete = null },
+                onDismiss = { slotToDelete = null }
             )
         }
 
@@ -248,7 +263,10 @@ fun SaveSlotScreen(
                     .align(Alignment.BottomCenter)
                     .padding(16.dp),
                 action = {
-                    TextButton(onClick = onDismissError) { Text("OK") }
+                    TextButton(onClick = onDismissError) {
+                        if (LocalGamepad.current.padActive) { PadGlyph("A"); Spacer(Modifier.width(6.dp)) }
+                        Text("OK")
+                    }
                 },
                 containerColor = DangerRed
             ) { Text(err, color = TextPrimary) }
@@ -336,6 +354,9 @@ private fun SlotCard(
             }
 
             Column {
+                if (!slot.hasSave) {
+                    Text("Empty — starts the game fresh", style = MaterialTheme.typography.bodySmall, color = AccentGold)
+                }
                 Text(
                     text = "Saved: ${slot.lastModifiedAt}",
                     style = MaterialTheme.typography.bodySmall,
@@ -379,12 +400,12 @@ private fun SlotCard(
 }
 
 @Composable
-private fun NewSlotCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun NewSlotCard(isCenter: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Card(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .border(2.dp, AccentCyan.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+            .border(2.dp, AccentCyan.copy(alpha = if (isCenter) 1f else 0.4f), RoundedCornerShape(12.dp)),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = SlotBlueDark)
     ) {
@@ -400,58 +421,3 @@ private fun NewSlotCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-@Composable
-private fun SlotDetailPanel(slot: SaveSlotUi, modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        HorizontalDivider(color = CardBorder, thickness = 1.dp)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = slot.name,
-            style = MaterialTheme.typography.titleMedium,
-            color = TextPrimary
-        )
-        Text("Last saved: ${slot.lastModifiedAt}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-        Text("Created: ${slot.createdAt}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-        if (!slot.hasSave) {
-            Text("No save file yet", style = MaterialTheme.typography.bodySmall, color = AccentGold)
-        }
-    }
-}
-
-@Composable
-private fun NameInputDialog(
-    title: String,
-    placeholder: String,
-    onConfirm: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var text by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CardSurface,
-        title = { Text(title, color = TextPrimary) },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                placeholder = { Text(placeholder, color = TextSecondary) },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = AccentCyan,
-                    unfocusedBorderColor = CardBorder,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary
-                )
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(text) },
-                enabled = text.isNotBlank()
-            ) { Text("OK", color = AccentCyan) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
-        }
-    )
-}
