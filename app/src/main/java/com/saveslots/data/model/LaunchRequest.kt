@@ -11,5 +11,7 @@ import android.content.Intent
 data class LaunchRequest(
     val romPath: String,
     val profileId: String?,
-    val forwardIntent: Intent
+    val forwardIntent: Intent,
+    /** The launcher integration that sent it (SS_LAUNCHER), if it said. */
+    val launcherId: String? = null
 )

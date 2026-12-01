@@ -22,7 +22,7 @@ class EsDeIntegration(
     private val catalog: () -> EsDeCatalog
 ) : LauncherIntegration {
 
-    override val id = "esde"
+    override val id = EsDeConfigWriter.LAUNCHER_ID
     override val name = "ES-DE"
 
     private val metadataReader = EsDeMetadataReader(prefs)
@@ -44,6 +44,11 @@ class EsDeIntegration(
             }
         }
     }
+
+    override val setup = EsDeSetup()
+
+    /** Whether the written config is in the current form (has the launcher id); rewrite if not. */
+    suspend fun configIsCurrent() = withContext(Dispatchers.IO) { configWriter.isCurrent(esdeDir()) }
 
     private suspend fun esdeDir() = File(prefs.esdeDir.first())
 }

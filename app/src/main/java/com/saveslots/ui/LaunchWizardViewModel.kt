@@ -180,7 +180,7 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
         val extras = request.forwardIntent.extras
         @Suppress("DEPRECATION")
         val command = extras?.keySet().orEmpty()
-            .filter { it != LaunchContract.EXTRA_PROFILE && it != LaunchContract.EXTRA_ROM_PATH }
+            .filter { it !in setOf(LaunchContract.EXTRA_PROFILE, LaunchContract.EXTRA_ROM_PATH, LaunchContract.EXTRA_LAUNCHER) }
             .joinToString(" ") { "%EXTRA_$it%=${extras?.get(it)}" }
         return ProfileEntity(
             id = "$system/manual", system = system, esdeLabel = "", sourceLabel = app.label,

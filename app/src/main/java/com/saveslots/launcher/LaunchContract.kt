@@ -15,12 +15,16 @@ import com.saveslots.util.documentUriToPath
  * - optionally [EXTRA_PROFILE]: the SaveSlots profile id (e.g. "nds/drastic"), which names the
  *   system, the real emulator and where it keeps saves. Without it, SaveSlots uses the launch
  *   rule for the ROM or its folder ([LaunchRules]), or runs the launch wizard to make one.
+ * - optionally [EXTRA_LAUNCHER]: the launcher integration's id ([LauncherIntegration.id]), so
+ *   SaveSlots asks that integration for the game's name and cover art.
  * After the slot is chosen, SaveSlots relays the intent unchanged (minus these extras) to the
  * profile's emulator.
  */
 object LaunchContract {
     const val EXTRA_PROFILE = "SS_PROFILE"
     const val EXTRA_ROM_PATH = "ROM_PATH"
+    /** Optional: the id of the launcher integration whose launch options these are. */
+    const val EXTRA_LAUNCHER = "SS_LAUNCHER"
 
     /** The game launch in [intent], or null if it isn't one (e.g. opened from the app icon). */
     fun parse(intent: Intent): LaunchRequest? {
@@ -28,7 +32,8 @@ object LaunchContract {
         val romPath = intent.getStringExtra(EXTRA_ROM_PATH)?.takeIf { it.isNotBlank() }
             ?: intent.data?.let(::romPathOf)
             ?: return null
-        return LaunchRequest(romPath, profileId, Intent(intent))
+        val launcherId = intent.getStringExtra(EXTRA_LAUNCHER)?.takeIf { it.isNotBlank() }
+        return LaunchRequest(romPath, profileId, Intent(intent), launcherId)
     }
 
     /** A ROM's file path from a file:// or device-storage content:// URI. */

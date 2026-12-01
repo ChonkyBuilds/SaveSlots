@@ -46,9 +46,11 @@ app/src/main/
 │   │   └── repository/SlotStore.kt  # Slot folder (source of truth) + DB index, sync, migration
 │   ├── launcher/                    # Launcher support (docs/LAUNCHERS.md)
 │   │   ├── LaunchContract.kt        # Launcher-neutral launch: SS_PROFILE + ROM (ROM_PATH or data URI)
-│   │   ├── LauncherIntegration.kt   # Plugin interface (metadata, optional config) + Launchers registry
+│   │   ├── LauncherIntegration.kt   # Plugin interface (metadata, config, setup) + Launchers registry
+│   │   ├── LauncherSetup.kt         # An integration's setup row status + page (Compose), SetupHost
 │   │   ├── LaunchRules.kt           # ROM / folder → profile for launches without one (wizard)
-│   │   └── esde/                    # Built-in ES-DE integration: EsDeIntegration, EsDeCatalog
+│   │   └── esde/                    # Built-in ES-DE integration: EsDeIntegration, EsDeSetup +
+│   │                                #   EsDeSetupViewModel (its setup page: folders, emulators, Write), EsDeCatalog
 │   │                                #   (es_systems/es_find_rules from the APK), EsDeConfigWriter
 │   │                                #   (custom_systems), EsDeMetadataReader (gamelist + media)
 │   ├── util/Paths.kt                # content:// URI → /storage path (pickers, launch data)
@@ -65,7 +67,8 @@ app/src/main/
 │       ├── SaveSlotScreen.kt / SaveSlotViewModel.kt   # Slot list + sync-and-swap logic
 │       ├── GameMenu.kt              # Start in the picker: per-game tracked files/folders, link to setup
 │       ├── LaunchWizardScreen.kt / LaunchWizardViewModel.kt  # First launch from an unknown launcher
-│       ├── SetupScreen.kt / SetupViewModel.kt         # Folders, emulator profiles, write config
+│       ├── SetupScreen.kt / SetupViewModel.kt         # General, controller, launcher rows → pages
+│       ├── SetupWidgets.kt          # Section, FolderRow, SaveFolderMenu… shared with launcher pages
 │       ├── input/Gamepad.kt         # Controller: keycode → PadButton mapping, dispatcher, PadHandler
 │       ├── input/PadUi.kt           # Button hints, in-window dialogs, on-screen keyboard, focusRing
 │       └── theme/
@@ -85,10 +88,14 @@ app/src/main/
   RetroArch's core/config). MANUAL profiles are never written to ES-DE nor listed under it. Game
   menu → "Change emulator setup" re-runs it (launches without a profile only). The ROM file is
   never part of a save (`LiveEntry.rom`), even if a pattern or tracked folder includes it.
-- **Setup page**: General (slot folder, launch delay), Controller, Launcher integrations:
-  one row per registered integration (`SetupUiState.integrations`, status via `integrationStatus`)
-  plus Other launchers; each opens a page inside SetupScreen (`page`, B returns): ES-DE (its folder,
-  ROMs folder, emulators, and the Write button, shown only there) / Other launchers (wizard rules).
+- **Setup page**: General (slot folder, launch delay), Controller, Launcher integrations: one row
+  per registered integration (its `LauncherSetup.status()`) plus Other launchers; each opens a page
+  inside SetupScreen (`page`, B returns). An integration's page is its own `LauncherSetup.Page`
+  (ES-DE: `EsDeSetup`, with folders, emulators and the Write button). SetupViewModel holds only
+  general settings and the wizard rules.
+- **Launcher id** (`SS_LAUNCHER`): launches name the integration that wrote their launch options
+  (ES-DE: `esde`), and metadata is asked of it alone; without it, every integration in order. ES-DE
+  config written before this lacks it: `EsDeConfigWriter.isCurrent` → "configuration needs writing".
 - **Launching knows nothing about emulators.** ES-DE's bundled config is the knowledge base; the
   detector matches installed apps to ES-DE commands: EXACT (package in find rules), FORK (unknown
   package containing an activity class a rule names, e.g. a renamed Azahar build — packages ES-DE
@@ -204,7 +211,7 @@ profiles and each device's active slots (slots themselves are rebuilt from the s
 
 ```
 <command label="saveslots_drastic">%EMULATOR_SAVESLOTS% %ACTIVITY_CLEAR_TASK% %ACTIVITY_CLEAR_TOP% %DATA%=%ROMSAF%
-  %EXTRA_SS_PROFILE%=nds/drastic %EXTRA_ROM_PATH%=%ROM%</command>
+  %EXTRA_SS_PROFILE%=nds/drastic %EXTRA_ROM_PATH%=%ROM% %EXTRA_SS_LAUNCHER%=esde</command>
 ```
 
 i.e. ES-DE's own command for the emulator with `%EMULATOR_X%` → `%EMULATOR_SAVESLOTS%` and

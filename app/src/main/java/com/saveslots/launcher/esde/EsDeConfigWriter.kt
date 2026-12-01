@@ -21,6 +21,9 @@ class EsDeConfigWriter {
         // The launch contract's extras, filled in by ES-DE (%EXTRA_…%=…) in our commands.
         private const val EXTRA_PROFILE = LaunchContract.EXTRA_PROFILE
         private const val EXTRA_ROM_PATH = LaunchContract.EXTRA_ROM_PATH
+        private const val EXTRA_LAUNCHER = LaunchContract.EXTRA_LAUNCHER
+        /** Our launcher id, so launches say they came from ES-DE (see EsDeIntegration.id). */
+        const val LAUNCHER_ID = "esde"
         private const val INDENT = "        "
         private val SYSTEM_BLOCK = Regex("""(?s)[ \t]*<system>.*?</system>[ \t]*\r?\n?""")
         private val SYSTEM_NAME = Regex("""<name>\s*(.*?)\s*</name>""")
@@ -34,6 +37,11 @@ class EsDeConfigWriter {
     /** Whether [esdeDir] has our commands (false e.g. after pointing setup at another ES-DE folder). */
     fun isWritten(esdeDir: File): Boolean = runCatching {
         File(esdeDir, "custom_systems/es_systems.xml").readText().contains("%EMULATOR_SAVESLOTS%")
+    }.getOrDefault(false)
+
+    /** Whether our commands are in the current form (an older SaveSlots wrote them without the launcher id). */
+    fun isCurrent(esdeDir: File): Boolean = runCatching {
+        File(esdeDir, "custom_systems/es_systems.xml").readText().contains("%EXTRA_$EXTRA_LAUNCHER%")
     }.getOrDefault(false)
 
     fun write(esdeDir: File, catalog: EsDeCatalog, profiles: List<ProfileEntity>): Result {
@@ -91,7 +99,7 @@ class EsDeConfigWriter {
         return EsDeCommand.EMULATOR_TOKEN.replace(p.command, "%EMULATOR_SAVESLOTS%")
             // %ANDROIDPACKAGE% would otherwise resolve to SaveSlots' package (e.g. RetroArch core paths).
             .replace("%ANDROIDPACKAGE%", pkg) +
-            " %EXTRA_$EXTRA_PROFILE%=${p.id} %EXTRA_$EXTRA_ROM_PATH%=%ROM%"
+            " %EXTRA_$EXTRA_PROFILE%=${p.id} %EXTRA_$EXTRA_ROM_PATH%=%ROM% %EXTRA_$EXTRA_LAUNCHER%=$LAUNCHER_ID"
     }
 
     private fun commandXml(p: ProfileEntity) =

@@ -49,7 +49,8 @@ Notes:
 
 An integration lets SaveSlots offer more for a particular launcher. It is a class implementing
 `LauncherIntegration` (`app/src/main/java/com/saveslots/launcher/LauncherIntegration.kt`),
-registered in `SaveSlotsApp.launchers`. Look at the ES-DE one in `launcher/esde/` as an example.
+registered in `SaveSlotsApp.launchers`. Keep everything for your launcher in
+`launcher/<name>/`; the ES-DE one in `launcher/esde/` is the complete example.
 
 ```kotlin
 interface LauncherIntegration {
@@ -57,21 +58,41 @@ interface LauncherIntegration {
     val name: String                                // "My Launcher"
     suspend fun metadata(rom: File, system: String): GameInfo? = null   // name + cover art
     val config: LauncherConfig? get() = null        // write SaveSlots' entries into its config
+    val setup: LauncherSetup? get() = null          // its row + page in SaveSlots setup
 }
 ```
 
-- **`metadata`**: return the game's display name and cover image path from the launcher's own
-  metadata (gamelists, media folders, databases), or null if it doesn't know the game. Integrations
-  are asked in order; the first non-null answer wins, then the ROM file name is used.
-- **`config`** (optional): if the launcher has a config SaveSlots can write, implement
-  `isWritten()` and `write(profiles)` so users don't have to set things up by hand. Each
-  `ProfileEntity` has the system, the real emulator's component and the launch command it was
-  derived from.
+- **`id`** — also tells SaveSlots who launched a game: put `SS_LAUNCHER=<id>` in the launch options
+  your integration writes (ES-DE's commands include `%EXTRA_SS_LAUNCHER%=esde`). SaveSlots then asks
+  only your integration for that game's metadata. Launches without it (set up by hand) ask every
+  integration in order.
+- **`metadata`** — return the game's display name and cover image path from the launcher's own
+  metadata (gamelists, media folders, databases), or null if you don't know the game; SaveSlots
+  then shows the ROM's file name.
+- **`config`** (optional) — if the launcher has a config SaveSlots can write, implement
+  `isWritten()` and `write(profiles)`. `write` gets every profile; pick the ones that belong to your
+  launcher (profiles made by the launch wizard have `matchKind == "MANUAL"`).
+- **`setup`** (optional) — your launcher's part of SaveSlots setup:
+
+```kotlin
+interface LauncherSetup {
+    @Composable fun status(): LauncherStatus                  // the row's status line
+    @Composable fun Page(host: SetupHost, modifier: Modifier) // your page, below setup's title bar
+}
+```
+
+  Setup lists every registered integration under **Launcher integrations**; your row shows
+  `status()` and opens `Page`. Setup draws the title bar and handles back (B); your page draws the
+  rest, including its own buttons. Keep its state in your own view model
+  (`viewModel<MyLauncherSetupViewModel>()` returns the same instance to `status` and `Page`).
+  `SetupHost` lends you the system folder picker and setup's message dialog. For a consistent look,
+  use setup's building blocks in `ui/SetupWidgets.kt` (`Section`, `FolderRow`, `RadioRow`, `Banner`,
+  `SaveFolderMenu`) and `focusRing()` on every focusable row so it works with a controller.
 
 Guidelines:
 
-- Keep everything launcher-specific inside `launcher/<name>/`; the slot logic must not depend on
-  any launcher.
+- The slot logic must not depend on any launcher: from the slot picker on, everything works the same
+  whichever launcher called.
 - Never write into a launcher's config without the user pressing a button for it, and back up
   files you replace (see `EsDeConfigWriter`).
 - Test with fake games only (`dev.ps1 fixture`), never real saves.

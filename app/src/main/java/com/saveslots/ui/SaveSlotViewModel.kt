@@ -118,8 +118,8 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
                 .mapNotNull { n -> InfoField.entries.firstOrNull { it.name == n } }.toSet()
             _state.update { it.copy(infoFields = infoFieldsUi()) }
 
-            // From the launcher integrations (ES-DE's gamelist / media), else the ROM's file name.
-            val gameInfo = container.launchers.metadata(r.romFile, p.system)
+            // From the launcher that called (ES-DE's gamelist / media, …), else the ROM's file name.
+            val gameInfo = container.launchers.metadata(r.romFile, p.system, request.launcherId)
             _state.update { it.copy(gameInfo = gameInfo, emulatorName = p.sourceLabel) }
 
             // The slot folder is the source of truth: update the database from it before showing anything.

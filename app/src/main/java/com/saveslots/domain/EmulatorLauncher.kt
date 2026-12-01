@@ -42,6 +42,7 @@ class EmulatorLauncher {
             flags = (original.flags and FORWARDED_FLAGS) or Intent.FLAG_ACTIVITY_NEW_TASK
             removeExtra(LaunchContract.EXTRA_PROFILE)
             removeExtra(LaunchContract.EXTRA_ROM_PATH)
+            removeExtra(LaunchContract.EXTRA_LAUNCHER)
         }
 
         Log.e(TAG, "Forwarding to $intent")  // error level: see MainActivity.parseIntent
