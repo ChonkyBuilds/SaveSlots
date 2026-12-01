@@ -52,6 +52,10 @@ class SaveSetManager(private val filesDir: File) {
     fun hashLive(entries: List<LiveEntry>): String? =
         hash(entries.associate { it.index to it.liveFiles() })
 
+    /** Newest modification time of the live save files; null if none (or unknown: 0). */
+    fun liveModifiedAt(entries: List<LiveEntry>): Long? =
+        entries.flatMap { it.liveFiles().values }.maxOfOrNull { it.lastModified() }?.takeIf { it > 0 }
+
     /** Hash of the slot's stored copy, limited to [entries] (what a restore would write). */
     fun hashStored(entries: List<LiveEntry>, gameKey: String, slotId: Long): String? {
         val dir = slotDir(gameKey, slotId)

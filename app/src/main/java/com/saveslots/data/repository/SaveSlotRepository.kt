@@ -26,9 +26,10 @@ class SaveSlotRepository(private val dao: SaveSlotDao) {
     }
 
     /** Record that the slot's stored content changed. */
-    suspend fun setSlotContent(slotId: Long, hash: String?) {
+    /** [savedAt]: when the game wrote this save (file time); null = unknown, use now. */
+    suspend fun setSlotContent(slotId: Long, hash: String?, savedAt: Long? = null) {
         val slot = dao.slot(slotId) ?: return
-        dao.updateSlot(slot.copy(contentHash = hash, lastModifiedAt = System.currentTimeMillis()))
+        dao.updateSlot(slot.copy(contentHash = hash, lastModifiedAt = savedAt ?: System.currentTimeMillis()))
     }
 
     suspend fun renameSlot(slotId: Long, newName: String) {

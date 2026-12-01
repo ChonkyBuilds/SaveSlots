@@ -17,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -65,6 +67,9 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     private var definition: EmulatorDefinition? = null
     private var rom: RomIdentity? = null
 
+    /** Serializes save-file work: the backup on open must not overlap a load or a delete. */
+    private val syncLock = Mutex()
+
     fun init(request: LaunchRequest) {
         if (rom != null) return
         viewModelScope.launch {
@@ -83,27 +88,32 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             val gameInfo = runCatching { container.metadataReader.getGameInfo(request.romPath, p.system) }.getOrNull()
             _state.update { it.copy(gameInfo = gameInfo, emulatorName = p.sourceLabel) }
 
-            runCatching { withContext(Dispatchers.IO) { adoptExistingSave() } }
-                .onFailure { e -> _state.update { it.copy(error = e.message) } }
-
             combine(repo.slotsForGame(r.gameKey), repo.gameFlow(r.gameKey)) { slots, game ->
                 slots.map { it.toUi(isActive = it.id == game?.activeSlotId) }
             }.onEach { slotUis ->
                 _state.update { it.copy(isLoading = false, slots = slotUis) }
             }.launchIn(viewModelScope)
+
+            backUpOnOpen()
         }
     }
 
-    /** First time a game is seen: keep an existing save as a slot rather than leaving it unowned. */
-    private suspend fun adoptExistingSave() {
-        val (p, def, r) = Triple(profile!!, definition!!, rom!!)
-        if (repo.slotsForGame(r.gameKey).first().isNotEmpty()) return
-        val entries = saveSets.resolve(p, def, r)
-        if (saveSets.hashLive(entries) == null) return
-        val id = repo.createSlot(r.gameKey, "Imported save")
-        repo.setSlotContent(id, saveSets.capture(entries, r.gameKey, id))
-        repo.setActiveSlot(r.gameKey, id)
-        Log.e(TAG, "Adopted existing save of ${r.gameKey} as slot $id")
+    /**
+     * Store the emulator's current save in the active slot as soon as the picker opens, so the
+     * list (dates, empty or not) is accurate and the save is kept even if the user backs out.
+     * Skipped while the emulator is running (its files may be stale or mid-write; loads are
+     * refused then anyway). Loading captures again, which is a no-op if nothing changed.
+     */
+    private suspend fun backUpOnOpen() {
+        if (emulatorRunning()) return
+        runCatching {
+            withContext(Dispatchers.IO) {
+                syncLock.withLock { captureIfChanged(saveSets.resolve(profile!!, definition!!, rom!!)) }
+            }
+        }.onFailure { e ->
+            Log.e(TAG, "Backup on open failed", e)
+            _state.update { it.copy(error = e.message ?: e.toString()) }
+        }
     }
 
     /** True while [requestLoadSlot] checks the emulator, so repeated presses don't stack up. */
@@ -153,7 +163,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(isSwapping = false, emulatorRunning = true) }
                     return@launch
                 }
-                withContext(Dispatchers.IO) { syncAndSwap(target.id) }
+                withContext(Dispatchers.IO) { syncLock.withLock { syncAndSwap(target.id) } }
                 delay(container.prefs.launchDelayMs.first().toLong())
                 _events.emit(SaveSlotEvent.LaunchEmulator(p.targetComponent))
             } catch (e: Exception) {
@@ -164,9 +174,29 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 1. Capture: if the live save differs from what the active slot holds, the game was played
-     *    since — store it in the active slot (or a new "Recovered" slot if none is active), so a
-     *    live save is never overwritten without being stored somewhere.
+     * If the live save differs from what the active slot holds, the game was played since: store
+     * it in the active slot, so a live save is never overwritten without being stored somewhere.
+     * With no active slot it goes into a new one that becomes active: "Imported save" for a game
+     * with no slots yet, otherwise "Recovered …". Returns the slot now holding the live save
+     * (null if there is no live save) and the live hash.
+     */
+    private suspend fun captureIfChanged(entries: List<LiveEntry>): Pair<Long?, String?> {
+        val key = rom!!.gameKey
+        val live = saveSets.hashLive(entries) ?: return null to null
+        val active = repo.activeSlotId(key)?.let { repo.slot(it) }
+        if (active != null && active.contentHash == live) return active.id to live
+
+        val ownerId = active?.id ?: repo.createSlot(key,
+            if (repo.slotsForGame(key).first().isEmpty()) "Imported save" else "Recovered ${fmt.format(Date())}")
+        val (hash, savedAt) = captureVerified(entries, key, ownerId)
+        repo.setSlotContent(ownerId, hash, savedAt)
+        if (active == null) repo.setActiveSlot(key, ownerId)
+        Log.e(TAG, "Captured live save of $key into slot $ownerId")
+        return ownerId to hash
+    }
+
+    /**
+     * 1. Capture the live save if it changed ([captureIfChanged]).
      * 2. Swap: write the target slot to the live location (an empty slot clears it).
      * Both steps are verified by hash and throw (so nothing is launched) if the copy doesn't match.
      */
@@ -174,17 +204,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         val (p, def, r) = Triple(profile!!, definition!!, rom!!)
         val key = r.gameKey
         val entries = saveSets.resolve(p, def, r)
-        var live = saveSets.hashLive(entries)
-        val active = repo.activeSlotId(key)?.let { repo.slot(it) }
-        var liveOwner = active?.id?.takeIf { live != null }   // slot holding a copy of the live save
-
-        if (live != null && live != active?.contentHash) {
-            val ownerId = active?.id ?: repo.createSlot(key, "Recovered ${fmt.format(Date())}")
-            live = captureVerified(entries, key, ownerId)
-            repo.setSlotContent(ownerId, live)
-            liveOwner = ownerId
-            Log.e(TAG, "Captured live save of $key into slot $ownerId")
-        }
+        val (liveOwner, live) = captureIfChanged(entries)
 
         val target = repo.slot(targetId) ?: error("Slot no longer exists")
         if (target.contentHash != live) {
@@ -206,11 +226,12 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
      * replaced if it does). A mismatch means something wrote to the save meanwhile (an emulator
      * still running); try once more, then give up.
      */
-    private fun captureVerified(entries: List<LiveEntry>, key: String, slotId: Long): String? {
+    private fun captureVerified(entries: List<LiveEntry>, key: String, slotId: Long): Pair<String?, Long?> {
         repeat(ATTEMPTS) { attempt ->
             val before = saveSets.hashLive(entries)
+            val savedAt = saveSets.liveModifiedAt(entries)
             try {
-                return saveSets.capture(entries, key, slotId, accept = { it == before })
+                return saveSets.capture(entries, key, slotId, accept = { it == before }) to savedAt
             } catch (e: CaptureMismatchException) {
                 Log.e(TAG, "Capture of $key into slot $slotId didn't match the live save (attempt ${attempt + 1})")
             }
@@ -245,8 +266,10 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteSlot(slot: SaveSlotUi) {
         val r = rom ?: return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { saveSets.deleteSlot(r.gameKey, slot.id) }
-            repo.deleteSlot(slot.id)
+            syncLock.withLock {
+                withContext(Dispatchers.IO) { saveSets.deleteSlot(r.gameKey, slot.id) }
+                repo.deleteSlot(slot.id)
+            }
         }
     }
 

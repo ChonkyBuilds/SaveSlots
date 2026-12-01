@@ -79,8 +79,9 @@ app/src/main/
 - **Sync uses content hashes, not timestamps.** Each slot stores the SHA-256 of its save set.
   On load: live hash ≠ active slot's hash → capture into the active slot (or a new "Recovered" slot if
   none is active), so a live save is never overwritten without being stored. First launch of a game
-  with an existing save adopts it as "Imported save". Saves are only captured on the *next* launch
-  through SaveSlots (it isn't running during play).
+  with an existing save adopts it as "Imported save". The capture runs when the picker opens
+  (skipped while the emulator is running) and again before a load (a no-op if unchanged); SaveSlots
+  isn't running during play. A slot's "Saved" time is the save file's mtime at capture.
 - **Swaps are verified, not timed.** Copies are fsynced; a capture is committed only if the copy's
   hash equals the live hash taken just before it, and a restore must make the live hash equal the
   slot's stored copy. Each gets 2 attempts, then the load fails without launching (a failed restore
