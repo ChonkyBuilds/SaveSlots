@@ -80,7 +80,8 @@ app/src/main/
   The live save is never overwritten without being stored (`captureIfChanged`). The active slot is
   per device (`games.activeSlotId`, DB only) together with `activeHash`, what that slot held when this
   device last stored/loaded it, since a synced slot folder can change the slot on another device:
-  live = slot → nothing; slot unchanged since → capture into it; slot changed elsewhere but live
+  live = slot → nothing; slot unchanged since → capture into it (an active slot with content but no
+`activeHash`, e.g. from before DB v3, counts as changed: unknown history is never overwritten); slot changed elsewhere but live
   unchanged → nothing (the slot is newer); both changed → live goes into a new "<name> (this device,
   …)" slot. No active slot → a slot with identical content becomes active, else a new "Recovered"
   slot ("Imported save" for a game with no slots). The capture runs when the picker opens

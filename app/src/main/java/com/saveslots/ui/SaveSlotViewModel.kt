@@ -211,7 +211,8 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
      * loaded it. The slot folder may be synced with other devices, so the slot itself can have
      * changed since. Comparing the three hashes (live, slot now, slot then):
      * - live == slot now: already stored.
-     * - slot unchanged since (or no record yet): played here → store into the active slot.
+     * - slot unchanged since: played here → store into the active slot. No record of a slot that
+     *   has content counts as changed (unknown history: never overwrite it).
      * - slot changed elsewhere, live unchanged: not played here, the other device's copy is newer
      *   → store nothing (loading the slot brings the newer save here).
      * - both changed: a conflict → store the live save in a new slot "<name> (this device, …)",
@@ -234,7 +235,11 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
                     if (then != live) repo.setActiveSlot(key, active.id, live)
                     return active.id to live
                 }
-                then == null || active.contentHash == then ->
+                // Unchanged since this device last stored/loaded it. Includes an empty slot loaded
+                // here and still empty (both null). A slot with content but no record (activeHash
+                // predates DB v3) is NOT assumed unchanged: it may hold another device's newer save,
+                // so it falls through to the conflict case and nothing is overwritten.
+                active.contentHash == then ->
                     return active.id to captureInto(entries, active.id)
                 live == then -> {
                     Log.e(TAG, "Slot ${active.id} of $key was updated on another device; nothing to store")
