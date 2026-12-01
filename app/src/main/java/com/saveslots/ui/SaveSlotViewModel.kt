@@ -240,7 +240,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
      * - both changed: a conflict → store the live save in a new slot "<name> (this device, …)",
      *   which becomes active; the other device's version stays in the original slot.
      * With no active slot, a slot holding exactly this save becomes active; else the save goes
-     * into a new active slot: "Imported save" for a game with no slots yet, else "Recovered …".
+     * into a new active slot: "Default save" for a game with no slots yet, else "Recovered …".
      * Returns the slot whose stored copy best stands for the live save (null if there is no live
      * save) and the live hash.
      */
@@ -281,7 +281,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             return same.id to live
         }
         val id = repo.createSlot(key,
-            if (repo.slotsNow(key).isEmpty()) "Imported save" else "Recovered ${fmt.format(Date())}")
+            if (repo.slotsNow(key).isEmpty()) "Default save" else "Recovered ${fmt.format(Date())}")
         return id to captureInto(entries, id)
     }
 

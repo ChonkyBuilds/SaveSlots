@@ -114,7 +114,7 @@ app/src/main/
 `activeHash`, e.g. from before DB v3, counts as changed: unknown history is never overwritten); slot changed elsewhere but live
   unchanged → nothing (the slot is newer); both changed → live goes into a new "<name> (this device,
   …)" slot. No active slot → a slot with identical content becomes active, else a new "Recovered"
-  slot ("Imported save" for a game with no slots). The capture runs when the picker opens
+  slot ("Default save" for a game with no slots). The capture runs when the picker opens
   (skipped while the emulator is running) and again before a load (a no-op if unchanged); SaveSlots
   isn't running during play. A slot's "Saved" time is the save file's mtime at capture.
 - **Swaps are verified, not timed.** Copies are fsynced; a capture is committed only if the copy's
