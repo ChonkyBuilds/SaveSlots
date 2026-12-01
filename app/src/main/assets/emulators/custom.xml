@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Any emulator SaveSlots doesn't recognise (launch wizard, or a generic app in setup): its saves
+  are the files named after the ROM in a folder the user picks. Format: see drastic.xml
+  The ROM file itself is never treated as a save, even if it's in that folder.
+-->
+<emulator id="custom" name="Other emulator" systems="*">
+    <layout id="folder" label="Files named after the game in a folder" base="">
+        <file path="{romName}.*"/>
+    </layout>
+</emulator>

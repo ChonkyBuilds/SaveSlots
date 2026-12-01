@@ -20,11 +20,12 @@ import androidx.navigation.compose.rememberNavController
 import com.saveslots.SaveSlotsApp
 import com.saveslots.data.model.LaunchRequest
 
-private const val ROUTE_SLOTS = "slots"
+private const val ROUTE_LAUNCH = "launch"
 private const val ROUTE_SETUP = "setup"
 
 /**
- * [request] != null: ES-DE launched a game → slot picker (setup reachable via the gear).
+ * [request] != null: a game launch → its profile (named by the launcher, or a launch rule, or
+ * made now by the launch wizard) → slot picker (setup reachable from the game menu).
  * [request] == null: opened from the app icon → setup.
  */
 @Composable
@@ -35,50 +36,40 @@ fun SaveSlotsNavHost(
     val navController = rememberNavController()
     val context = LocalContext.current
 
-    NavHost(navController = navController, startDestination = if (request != null) ROUTE_SLOTS else ROUTE_SETUP) {
-        if (request != null) composable(ROUTE_SLOTS) {
-            val slotsVm: SaveSlotViewModel = viewModel()
-            LaunchedEffect(request) { slotsVm.init(request) }
-
-            // Relay the launch to the real emulator then close this Activity.
-            // On failure stay open so the error is visible.
+    NavHost(navController = navController, startDestination = if (request != null) ROUTE_LAUNCH else ROUTE_SETUP) {
+        if (request != null) composable(ROUTE_LAUNCH) {
+            val app = context.applicationContext as SaveSlotsApp
+            var profileId by remember { mutableStateOf(request.profileId) }
+            var resolving by remember { mutableStateOf(request.profileId == null) }
+            var wizardRun by remember { mutableIntStateOf(0) }   // > 0 while the wizard is open
             LaunchedEffect(Unit) {
-                slotsVm.events.collect { event ->
-                    if (event is SaveSlotEvent.LaunchEmulator) {
-                        try {
-                            (context.applicationContext as SaveSlotsApp).emulatorLauncher
-                                .forward(context, request.forwardIntent, event.targetComponent)
-                            onFinish()
-                        } catch (e: Exception) {
-                            Log.e("SaveSlots", "Emulator launch failed", e)
-                            slotsVm.onLaunchFailed("Could not start emulator: ${e.message}")
-                        }
-                    }
+                if (profileId == null) {
+                    profileId = app.launchRules.profileFor(request.romPath)
+                    if (profileId == null) wizardRun = 1
+                    resolving = false
                 }
             }
-
-            val state by slotsVm.state.collectAsState()
-            SaveSlotScreen(
-                state = state,
-                onRequestLoad = slotsVm::requestLoadSlot,
-                onConfirmLoad = slotsVm::confirmLoadSlot,
-                onCancelLoad = slotsVm::cancelLoad,
-                onDismissEmulatorRunning = slotsVm::dismissEmulatorRunning,
-                onSortChange = slotsVm::setSort,
-                onCreateSlot = slotsVm::createSlot,
-                onRenameSlot = slotsVm::renameSlot,
-                onDeleteSlot = slotsVm::deleteSlot,
-                onNavigateSettings = { navController.navigate(ROUTE_SETUP) },
-                onDismissError = slotsVm::clearError,
-                gameMenu = GameMenuActions(
-                    onOpen = slotsVm::openGameMenu,
-                    onToggle = { slotsVm.setTracked(it.key, !it.tracked) },
-                    onRemove = { slotsVm.removeCustom(it.key) },
-                    onAdd = slotsVm::addCustom,
-                    onNote = slotsVm::showTrackingNote,
-                    onToggleInfo = { slotsVm.setInfoShown(it.field, !it.shown) }
-                )
-            )
+            when {
+                resolving -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                wizardRun > 0 -> {
+                    val wizardVm: LaunchWizardViewModel = viewModel(key = "wizard$wizardRun")
+                    LaunchedEffect(wizardVm) { wizardVm.start(request, wholeFolder = true) }
+                    LaunchWizardScreen(
+                        wizardVm,
+                        onDone = { profileId = it; wizardRun = 0 },
+                        // Nothing set up yet: back to the launcher. Re-running: back to the slots.
+                        onCancel = { if (profileId == null) onFinish() else wizardRun = 0 }
+                    )
+                }
+                else -> profileId?.let { id ->
+                    SlotsRoute(
+                        request.copy(profileId = id), onFinish,
+                        onNavigateSettings = { navController.navigate(ROUTE_SETUP) },
+                        // Only for launches without a profile: the setup is ours to change.
+                        onChangeSetup = if (request.profileId == null) ({ wizardRun++ }) else null
+                    )
+                }
+            }
         }
         composable(ROUTE_SETUP) {
             SetupScreen(
@@ -87,6 +78,61 @@ fun SaveSlotsNavHost(
             )
         }
     }
+}
+
+/** The slot picker for [request], whose profile is known; relays the launch once a slot is loaded. */
+@Composable
+private fun SlotsRoute(
+    request: LaunchRequest,
+    onFinish: () -> Unit,
+    onNavigateSettings: () -> Unit,
+    onChangeSetup: (() -> Unit)?
+) {
+    val context = LocalContext.current
+    // One view model per profile: changing the setup starts the picker afresh.
+    val slotsVm: SaveSlotViewModel = viewModel(key = "slots-${request.profileId}")
+    LaunchedEffect(request) { slotsVm.init(request) }
+
+    // Relay the launch to the real emulator then close this Activity.
+    // On failure stay open so the error is visible.
+    LaunchedEffect(Unit) {
+        slotsVm.events.collect { event ->
+            if (event is SaveSlotEvent.LaunchEmulator) {
+                try {
+                    (context.applicationContext as SaveSlotsApp).emulatorLauncher
+                        .forward(context, request.forwardIntent, event.targetComponent)
+                    onFinish()
+                } catch (e: Exception) {
+                    Log.e("SaveSlots", "Emulator launch failed", e)
+                    slotsVm.onLaunchFailed("Could not start emulator: ${e.message}")
+                }
+            }
+        }
+    }
+
+    val state by slotsVm.state.collectAsState()
+    SaveSlotScreen(
+        state = state,
+        onRequestLoad = slotsVm::requestLoadSlot,
+        onConfirmLoad = slotsVm::confirmLoadSlot,
+        onCancelLoad = slotsVm::cancelLoad,
+        onDismissEmulatorRunning = slotsVm::dismissEmulatorRunning,
+        onSortChange = slotsVm::setSort,
+        onCreateSlot = slotsVm::createSlot,
+        onRenameSlot = slotsVm::renameSlot,
+        onDeleteSlot = slotsVm::deleteSlot,
+        onNavigateSettings = onNavigateSettings,
+        onDismissError = slotsVm::clearError,
+        gameMenu = GameMenuActions(
+            onOpen = slotsVm::openGameMenu,
+            onToggle = { slotsVm.setTracked(it.key, !it.tracked) },
+            onRemove = { slotsVm.removeCustom(it.key) },
+            onAdd = slotsVm::addCustom,
+            onNote = slotsVm::showTrackingNote,
+            onToggleInfo = { slotsVm.setInfoShown(it.field, !it.shown) },
+            onChangeSetup = onChangeSetup
+        )
+    )
 }
 
 @Composable

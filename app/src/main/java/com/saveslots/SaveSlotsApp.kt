@@ -9,6 +9,7 @@ import com.saveslots.domain.EmulatorDefinitionLoader
 import com.saveslots.domain.EmulatorDetector
 import com.saveslots.domain.EmulatorLauncher
 import com.saveslots.domain.SaveLocationGuesser
+import com.saveslots.launcher.LaunchRules
 import com.saveslots.launcher.LauncherIntegration
 import com.saveslots.launcher.Launchers
 import com.saveslots.launcher.esde.EsDeCatalog
@@ -20,7 +21,7 @@ class SaveSlotsApp : Application() {
 
     val database by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "saveslots.db")
-            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
             .fallbackToDestructiveMigration()   // pre-release: schema changes wipe the DB
             .build()
     }
@@ -43,4 +44,7 @@ class SaveSlotsApp : Application() {
 
     /** Every launcher integration, asked in order (docs/LAUNCHERS.md). Add new ones here. */
     val launchers by lazy { Launchers(listOf<LauncherIntegration>(esde)) }
+
+    /** Which profile plays launches that name none (other launchers; set by the launch wizard). */
+    val launchRules by lazy { LaunchRules(database.launchRuleDao(), profiles) }
 }

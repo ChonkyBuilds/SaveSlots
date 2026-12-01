@@ -38,7 +38,9 @@ class GameMenuActions(
     val onRemove: (TrackedItemUi) -> Unit,
     val onAdd: (path: String, isDir: Boolean) -> Unit,
     val onNote: (String) -> Unit,
-    val onToggleInfo: (InfoFieldUi) -> Unit
+    val onToggleInfo: (InfoFieldUi) -> Unit,
+    /** Re-run the launch wizard (launches without a profile only), else null. */
+    val onChangeSetup: (() -> Unit)? = null
 )
 
 /**
@@ -283,6 +285,7 @@ fun SaveSlotScreen(
                 note = state.trackingNote,
                 onToggle = gameMenu.onToggle,
                 onToggleInfo = gameMenu.onToggleInfo,
+                onChangeSetup = gameMenu.onChangeSetup?.let { change -> { showGameMenu = false; change() } },
                 onRemove = gameMenu.onRemove,
                 onAdd = gameMenu.onAdd,
                 onNote = gameMenu.onNote,

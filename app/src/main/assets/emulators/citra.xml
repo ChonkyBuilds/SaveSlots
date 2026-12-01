@@ -10,6 +10,11 @@
     <esde emulator="LIME3DS"/>
     <esde emulator="CITRA" base="/storage/emulated/0/citra-emu"/>
     <esde emulator="CITRA-CANARY"/>
+    <app component="org.azahar_emu.azahar/org.citra.citra_emu.activities.EmulationActivity"/>
+    <app component="io.github.azaharplus.android/org.citra.citra_emu.activities.EmulationActivity"/>
+    <app component="io.github.lime3ds.android/org.citra.citra_emu.activities.EmulationActivity"/>
+    <app component="org.citra.citra_emu/.activities.EmulationActivity"/>
+    <app component="org.citra.citra_emu.canary/org.citra.citra_emu.activities.EmulationActivity"/>
     <layout id="userdir" label="Emulator user folder" base="/storage/emulated/0/Azahar">
         <dir path="sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000/{titleIdLow}/data"/>
         <dir path="sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/extdata/00000000/{extdataId}"/>

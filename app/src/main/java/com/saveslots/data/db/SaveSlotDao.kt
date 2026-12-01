@@ -57,6 +57,25 @@ interface SaveSlotDao {
 }
 
 @Dao
+interface LaunchRuleDao {
+
+    @Query("SELECT * FROM launch_rules ORDER BY `key`")
+    fun all(): Flow<List<LaunchRuleEntity>>
+
+    @Query("SELECT * FROM launch_rules WHERE `key` = :key")
+    suspend fun get(key: String): LaunchRuleEntity?
+
+    @Query("SELECT COUNT(*) FROM launch_rules WHERE profileId = :profileId")
+    suspend fun countFor(profileId: String): Int
+
+    @Upsert
+    suspend fun upsert(rule: LaunchRuleEntity)
+
+    @Query("DELETE FROM launch_rules WHERE `key` = :key")
+    suspend fun delete(key: String)
+}
+
+@Dao
 interface ProfileDao {
 
     @Query("SELECT * FROM profiles ORDER BY system, esdeLabel")

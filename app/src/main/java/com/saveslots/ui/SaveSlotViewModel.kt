@@ -102,7 +102,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     fun init(request: LaunchRequest) {
         if (rom != null) return
         viewModelScope.launch {
-            val p = container.profiles.get(request.profileId)
+            val p = request.profileId?.let { container.profiles.get(it) }   // resolved before init
             val def = p?.let { container.definitions.get(it.definitionId) }
             if (p == null || def == null) {
                 _state.update {
@@ -468,6 +468,8 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
                     !f.exists() -> "$path doesn't exist."
                     f.isDirectory != isDir -> "$path isn't a ${if (isDir) "folder" else "file"}."
                     overlaps(f.path, root) -> "That's inside SaveSlots' own slot folder."
+                    f.path == r.romFile.path || r.romFile.path.startsWith(f.path + "/") ->
+                        "That's the game itself (or a folder containing it): a load would replace the ROM."
                     else -> others.firstOrNull { overlaps(f.path, it.entry.file.path) || matchesPattern(f, it.entry) }
                         ?.let { "It overlaps ${it.entry.file.path}, which this game already has." }
                 }

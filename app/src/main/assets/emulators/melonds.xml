@@ -3,6 +3,9 @@
 <emulator id="melonds" name="melonDS" systems="nds">
     <esde emulator="MELONDS"/>
     <esde emulator="MELONDS-NIGHTLY"/>
+    <app component="me.magnum.melonds/.ui.emulator.EmulatorActivity"/>
+    <app component="me.magnum.melondualds/me.magnum.melonds.ui.emulator.EmulatorActivity"/>
+    <app component="me.magnum.melonds.nightly/me.magnum.melonds.ui.emulator.EmulatorActivity"/>
     <layout id="rom" label="Next to the ROM" base="{romDir}">
         <file path="{romName}.sav"/>
         <file path="{romName}.ml*" optional="Save states"/>

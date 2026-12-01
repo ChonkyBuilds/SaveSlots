@@ -9,11 +9,12 @@ import com.saveslots.util.documentUriToPath
  * How any launcher starts a game through SaveSlots (docs/LAUNCHERS.md). Launcher-neutral: ES-DE
  * uses it through the commands SaveSlots writes, and any other launcher can be set up by hand.
  *
- * Send `com.saveslots/.MainActivity` the intent you would send the emulator, plus:
- * - [EXTRA_PROFILE]: the SaveSlots profile id (shown in setup, e.g. "nds/drastic"), which names
- *   the system, the real emulator and where it keeps saves.
+ * Send `com.saveslots/.MainActivity` the intent you would send the emulator, with:
  * - the ROM: [EXTRA_ROM_PATH] (a file path), or else the intent's data as a file:// URI or a
  *   storage content:// URI (what system file pickers and most launchers produce).
+ * - optionally [EXTRA_PROFILE]: the SaveSlots profile id (e.g. "nds/drastic"), which names the
+ *   system, the real emulator and where it keeps saves. Without it, SaveSlots uses the launch
+ *   rule for the ROM or its folder ([LaunchRules]), or runs the launch wizard to make one.
  * After the slot is chosen, SaveSlots relays the intent unchanged (minus these extras) to the
  * profile's emulator.
  */
@@ -23,7 +24,7 @@ object LaunchContract {
 
     /** The game launch in [intent], or null if it isn't one (e.g. opened from the app icon). */
     fun parse(intent: Intent): LaunchRequest? {
-        val profileId = intent.getStringExtra(EXTRA_PROFILE)?.takeIf { it.isNotBlank() } ?: return null
+        val profileId = intent.getStringExtra(EXTRA_PROFILE)?.takeIf { it.isNotBlank() }
         val romPath = intent.getStringExtra(EXTRA_ROM_PATH)?.takeIf { it.isNotBlank() }
             ?: intent.data?.let(::romPathOf)
             ?: return null

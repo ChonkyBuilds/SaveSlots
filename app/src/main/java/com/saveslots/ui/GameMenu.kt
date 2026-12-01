@@ -31,6 +31,7 @@ private sealed interface MenuRow {
     data object AddFile : MenuRow
     data object AddFolder : MenuRow
     data class Info(val field: InfoFieldUi) : MenuRow
+    data object ChangeSetup : MenuRow
     data object Settings : MenuRow
 }
 
@@ -48,6 +49,7 @@ fun GameMenu(
     note: String?,
     onToggle: (TrackedItemUi) -> Unit,
     onToggleInfo: (InfoFieldUi) -> Unit,
+    onChangeSetup: (() -> Unit)?,
     onRemove: (TrackedItemUi) -> Unit,
     onAdd: (path: String, isDir: Boolean) -> Unit,
     onNote: (String) -> Unit,
@@ -55,7 +57,8 @@ fun GameMenu(
     onDismiss: () -> Unit
 ) {
     val rows = items.map { MenuRow.Item(it) } + listOf(MenuRow.AddFile, MenuRow.AddFolder) +
-        infoFields.map { MenuRow.Info(it) } + MenuRow.Settings
+        infoFields.map { MenuRow.Info(it) } + listOfNotNull(MenuRow.ChangeSetup.takeIf { onChangeSetup != null }) +
+        MenuRow.Settings
     var highlighted by remember { mutableIntStateOf(0) }
     var toRemove by remember { mutableStateOf<TrackedItemUi?>(null) }
     val noPath = "SaveSlots can only track files on this device's storage (not Downloads or cloud apps)."
@@ -74,6 +77,7 @@ fun GameMenu(
             MenuRow.AddFile -> filePicker.launch(arrayOf("*/*"))
             MenuRow.AddFolder -> folderPicker.launch(null)
             is MenuRow.Info -> onToggleInfo(row.field)
+            MenuRow.ChangeSetup -> onChangeSetup?.invoke()
             MenuRow.Settings -> onOpenSettings()
             null -> {}
         }
@@ -116,6 +120,7 @@ fun GameMenu(
                             Spacer(Modifier.width(6.dp))
                             Text(row.field.label, color = TextPrimary)
                         }
+                        MenuRow.ChangeSetup -> ActionText("Change emulator setup (this folder or game)…", TextPrimary)
                         MenuRow.Settings -> ActionText("SaveSlots settings…", TextPrimary)
                     }
                 }

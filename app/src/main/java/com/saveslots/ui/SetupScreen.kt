@@ -5,6 +5,9 @@ package com.saveslots.ui
 import com.saveslots.SaveSlotsApp
 import com.saveslots.domain.EmulatorLauncher
 import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -60,11 +63,16 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
     var showAddApp by remember { mutableStateOf(false) }
     var wizardButtons by remember { mutableStateOf<List<PadButton>?>(null) }   // non-null: wizard open
     var folderMenuFor by remember { mutableStateOf<String?>(null) }   // profile id: save-folder menu open
+    // Which page: null = main settings, else a launcher integration's id or OTHER_LAUNCHERS.
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(enabled = page != null) { page = null }
     // Compose's D-pad focus search prefers a focusable already on screen over laying out more list
     // rows, so the back arrow / Write button only take focus once the list's first / last row shows.
-    val listState = rememberLazyListState()
-    val listAtStart by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
-    val listAtEnd by remember {
+    // The main page keeps its scroll position while a launcher's page is open.
+    val mainListState = rememberLazyListState()
+    val listState = if (page == null) mainListState else remember(page) { LazyListState() }
+    val listAtStart by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    val listAtEnd by remember(listState) {
         derivedStateOf { listState.layoutInfo.run { visibleItemsInfo.lastOrNull()?.index == totalItemsCount - 1 } }
     }
 
@@ -80,24 +88,21 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
             Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (onBack != null) IconButton(
-                onClick = onBack,
+            val back: (() -> Unit)? = if (page != null) ({ page = null }) else onBack
+            if (back != null) IconButton(
+                onClick = back,
                 modifier = Modifier.focusProperties { canFocus = listAtStart }
             ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
             } else Spacer(Modifier.width(16.dp))
-            Text("SaveSlots setup", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-        }
-
-        if (state.loading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = AccentCyan)
-                    Spacer(Modifier.height(8.dp))
-                    Text("Reading ES-DE and scanning ROMs…", color = TextSecondary)
-                }
-            }
-            return@Column
+            Text(
+                when (page) {
+                    null -> "SaveSlots setup"
+                    OTHER_LAUNCHERS -> "Other launchers"
+                    else -> state.integrations.firstOrNull { it.first == page }?.second ?: "Launcher"
+                },
+                style = MaterialTheme.typography.titleLarge, color = TextPrimary
+            )
         }
 
         LazyColumn(
@@ -106,52 +111,20 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            state.problem?.let { problem ->
-                item { Banner(problem) }
-            }
+            when (page) {
+            null -> {
+            // ---- universal settings -----------------------------------------------------------
             item {
-                Section("1 · Folders") {
-                    FolderRow("ES-DE folder", state.esdeDir) { pickFolder(vm::setEsdeDir) }
-                    FolderRow("ROMs folder", state.romDir) { pickFolder(vm::setRomDir) }
+                Section("General") {
                     // Slots live here, not inside the app, so they survive uninstalling and can be
                     // backed up or synced. Changing it moves the existing slots along.
                     FolderRow("Save slots folder", state.slotsDir) { pickFolder(vm::setSlotsDir) }
-                }
-            }
-            item {
-                Section("2 · Emulators") {
-                    Text(
-                        "Tick the emulators you want to launch through SaveSlots. Each becomes a " +
-                            "\"saveslots_…\" alternative emulator in ES-DE.",
-                        style = MaterialTheme.typography.bodySmall, color = TextSecondary
-                    )
-                }
-            }
-            for (system in state.systems) {
-                item(key = "sys-${system.name}") {
-                    Text(
-                        "${system.fullName}  ·  ${system.romCount} games",
-                        style = MaterialTheme.typography.titleMedium, color = AccentCyan,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-                items(system.options, key = { it.profileId }) { option ->
-                    OptionCard(option, vm, onChangeFolder = { folderMenuFor = option.profileId })
-                }
-            }
-            item {
-                OutlinedButton(onClick = { showAddApp = true }, modifier = Modifier.fillMaxWidth().focusRing(CircleShape)) {
-                    Text("Add another app (e.g. a custom emulator build)…", color = AccentCyan)
-                }
-            }
-            item {
-                Section("3 · Behaviour") {
                     DelayStepper(state.launchDelayMs, vm::setLaunchDelay)
                     RunningCheckStatus()
                 }
             }
             item {
-                Section("4 · Controller") {
+                Section("Controller") {
                     val mapping = LocalGamepad.current.mapping
                     Text(
                         "Standard controllers work automatically. If A and B (or X and Y) are swapped " +
@@ -191,13 +164,103 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
                     }
                 }
             }
+
+            // ---- launcher integrations (docs/LAUNCHERS.md): one row each, opening its page -----
+            item {
+                Section("Launcher integrations") {
+                    Text(
+                        "How games reach SaveSlots. Pick a launcher to set it up; any other launcher can " +
+                            "start SaveSlots with the game, and SaveSlots asks once which emulator to use.",
+                        style = MaterialTheme.typography.bodySmall, color = TextSecondary
+                    )
+                    for ((id, name) in state.integrations) {
+                        val (status, attention) = integrationStatus(id, state)
+                        IntegrationRow(name, status, attention) { page = id }
+                    }
+                    IntegrationRow(
+                        "Other launchers",
+                        if (state.rules.isEmpty()) "Not used yet"
+                        else "${state.rules.size} setup${if (state.rules.size == 1) "" else "s"} made by the launch wizard",
+                        attention = false
+                    ) { page = OTHER_LAUNCHERS }
+                }
+            }
+            }
+
+            // ---- ES-DE: folders, emulators (and the Write button below) ------------------------
+            ESDE_ID -> {
+            if (state.loading) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(color = AccentCyan, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Reading ES-DE and scanning ROMs…", color = TextSecondary)
+                    }
+                }
+            } else {
+                state.problem?.let { problem -> item { Banner(problem) } }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FolderRow("ES-DE folder", state.esdeDir) { pickFolder(vm::setEsdeDir) }
+                        FolderRow("ROMs folder", state.romDir) { pickFolder(vm::setRomDir) }
+                        Text(
+                            "Tick the emulators you want to launch through SaveSlots. Each becomes a " +
+                                "\"saveslots_…\" alternative emulator in ES-DE.",
+                            style = MaterialTheme.typography.bodySmall, color = TextSecondary
+                        )
+                    }
+                }
+                for (system in state.systems) {
+                    item(key = "sys-${system.name}") {
+                        Text(
+                            "${system.fullName}  ·  ${system.romCount} games",
+                            style = MaterialTheme.typography.titleMedium, color = AccentCyan,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                    items(system.options, key = { it.profileId }) { option ->
+                        OptionCard(option, vm, onChangeFolder = { folderMenuFor = option.profileId })
+                    }
+                }
+                item {
+                    OutlinedButton(onClick = { showAddApp = true }, modifier = Modifier.fillMaxWidth().focusRing(CircleShape)) {
+                        Text("Add another app (e.g. a custom emulator build)…", color = AccentCyan)
+                    }
+                }
+            }
+            }
+
+            // ---- launchers without an integration: launch-wizard setups ----------------------
+            OTHER_LAUNCHERS -> {
+            item {
+                Text(
+                    "Set the launcher to start com.saveslots/.MainActivity with the intent it would send " +
+                        "the emulator (see docs/LAUNCHERS.md). The first game from a folder asks which " +
+                        "emulator to use; change it later from the game menu (Start).",
+                    style = MaterialTheme.typography.bodySmall, color = TextSecondary
+                )
+            }
+            if (state.rules.isEmpty()) {
+                item { Text("Nothing set up yet.", color = TextSecondary, style = MaterialTheme.typography.bodySmall) }
+            }
+            items(state.rules, key = { "rule-${it.key}" }) { rule ->
+                RuleRow(rule, onRemove = { vm.removeRule(rule.key) })
+            }
+            }
+
+            // A registered integration without a settings page of its own.
+            else -> item { Text("Nothing to set up for this launcher.", color = TextSecondary) }
+            }
         }
 
-        PadHints("A" to "Select", "B" to if (onBack != null) "Back" else "Exit", "L" to "Page up", "R" to "Page down",
-            modifier = Modifier.padding(top = 8.dp))
-        Button(
+        PadHints("A" to "Select", "B" to if (page != null || onBack != null) "Back" else "Exit", "L" to "Page up", "R" to "Page down",
+            // The Write button below keeps clear of the navigation bar; without it, the hints must.
+            modifier = Modifier.padding(top = 8.dp)
+                .let { if (page == ESDE_ID) it else it.navigationBarsPadding().padding(bottom = 12.dp) })
+        // Only on ES-DE's page: writing its config is part of setting up ES-DE.
+        if (page == ESDE_ID) Button(
             onClick = vm::writeConfig,
-            enabled = state.problem == null,
+            enabled = state.problem == null && !state.loading,
             colors = ButtonDefaults.buttonColors(containerColor = if (state.needsWrite || state.configMissing) AccentGold else AccentCyan),
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).focusRing(CircleShape)
                 .focusProperties { canFocus = listAtEnd }
@@ -605,6 +668,66 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
         Text(title, style = MaterialTheme.typography.titleMedium, color = AccentCyan)
         HorizontalDivider(color = CardBorder)
         content()
+    }
+}
+
+/** Setup page ids: a launcher integration's own id (its page), or launchers without one. */
+private const val ESDE_ID = "esde"
+private const val OTHER_LAUNCHERS = "other-launchers"
+
+/**
+ * One line about an integration's state for its row, and whether it needs the user (gold).
+ * New integrations with a settings page add their case here and a page in SetupScreen.
+ */
+private fun integrationStatus(id: String, state: SetupUiState): Pair<String, Boolean> = when (id) {
+    ESDE_ID -> when {
+        state.loading -> "Reading ES-DE and scanning ROMs…" to false
+        state.problem != null -> state.problem to true
+        else -> {
+            val n = state.systems.sumOf { s -> s.options.count { it.enabled } }
+            val written = when {
+                state.configMissing -> "configuration not written to this ES-DE folder yet"
+                state.needsWrite -> "changes not written to ES-DE yet"
+                n == 0 -> "no emulators enabled yet"
+                else -> "configuration written"
+            }
+            "$n emulator${if (n == 1) "" else "s"} enabled · $written" to (state.configMissing || state.needsWrite)
+        }
+    }
+    else -> "" to false
+}
+
+/** A launcher in "Launcher integrations": its name and state; opens its page. */
+@Composable
+private fun IntegrationRow(name: String, status: String, attention: Boolean, onOpen: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().focusRing().background(CardSurface, RoundedCornerShape(10.dp))
+            .clickable(onClick = onOpen).padding(12.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(name, color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
+            if (status.isNotEmpty()) {
+                Text(status, color = if (attention) AccentGold else TextSecondary, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Text("›", color = AccentCyan, style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+/** A launch-wizard setup: what it applies to, what it uses, and Remove. */
+@Composable
+private fun RuleRow(rule: LaunchRuleUi, onRemove: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().background(CardSurface, RoundedCornerShape(10.dp)).padding(10.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(rule.label, color = TextPrimary, fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.bodySmall)
+            Text(rule.detail, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+        }
+        TextButton(onClick = onRemove, modifier = Modifier.focusRing(CircleShape)) { Text("Remove", color = DangerRed) }
     }
 }
 

@@ -37,8 +37,14 @@ data class SetupUiState(
     val message: String? = null,
     val needsWrite: Boolean = false,      // profiles changed since ES-DE config was written
     val configMissing: Boolean = false,   // esdeDir has no SaveSlots config (folder changed, ES-DE reset)
-    val slotsFolderChoice: SlotStore.RootChange? = null   // asking how to change the slot folder
+    val slotsFolderChoice: SlotStore.RootChange? = null,  // asking how to change the slot folder
+    val rules: List<LaunchRuleUi> = emptyList(),         // other launchers: launch-wizard setups
+    /** Registered launcher integrations (id, name): one row each in setup. */
+    val integrations: List<Pair<String, String>> = emptyList()
 )
+
+/** A launch-wizard setup (a launch rule), as setup lists it under "Other launchers". */
+data class LaunchRuleUi(val key: String, val label: String, val detail: String)
 
 data class SystemUi(val name: String, val fullName: String, val romCount: Int, val options: List<OptionUi>)
 
@@ -75,7 +81,7 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
     private val c = app as SaveSlotsApp
     private val prefs = c.prefs
 
-    private val _state = MutableStateFlow(SetupUiState())
+    private val _state = MutableStateFlow(SetupUiState(integrations = c.launchers.all.map { it.id to it.name }))
     val state: StateFlow<SetupUiState> = _state.asStateFlow()
 
     private var catalog: EsDeCatalog? = null
@@ -88,6 +94,19 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch { reload() }
         c.profiles.all().onEach { rebuild() }.launchIn(viewModelScope)
+        combine(c.launchRules.all(), c.profiles.all()) { rules, profiles ->
+            val byId = profiles.associateBy { it.id }
+            rules.map { r ->
+                val p = byId[r.profileId]
+                val file = File(r.key)
+                LaunchRuleUi(
+                    key = r.key,
+                    label = if (file.isDirectory) "All games in ${r.key}" else "Only ${file.name}",
+                    detail = p?.let { "${it.sourceLabel} · ${it.system} · saves: ${it.baseDir.ifEmpty { "next to the game" }}" }
+                        ?: "Setup missing: the wizard runs again on the next launch"
+                )
+            }
+        }.onEach { rules -> _state.update { it.copy(rules = rules) } }.launchIn(viewModelScope)
     }
 
     // ---- loading ------------------------------------------------------------------------------
@@ -127,7 +146,7 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
         c.profiles.allNow().forEach(::refreshDetection)
         // The config is written into the ES-DE folder; if it isn't there (folder changed, or ES-DE
         // reinstalled), ES-DE won't offer our emulators until it's written again.
-        val missing = c.profiles.allNow().isNotEmpty() && !c.esde.config.isWritten()
+        val missing = c.profiles.allNow().any { it.matchKind != MatchKind.MANUAL.name } && !c.esde.config.isWritten()
         _state.update { it.copy(configMissing = missing) }
         rebuild()
     }
@@ -144,7 +163,10 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
         val profiles = c.profiles.allNow().associateBy { it.id }
         val systems = cat.systems.filter { it.name in roms }.mapNotNull { sys ->
             val cands = candidates[sys.name].orEmpty()
-            val extra = profiles.values.filter { p -> p.system == sys.name && cands.none { it.profileId == p.id } }
+            // Launch-wizard profiles (other launchers) aren't ES-DE's: listed under Other launchers.
+            val extra = profiles.values.filter { p ->
+                p.system == sys.name && p.matchKind != MatchKind.MANUAL.name && cands.none { it.profileId == p.id }
+            }
             val options = cands.map { cand -> option(cand, profiles[cand.profileId]) } +
                 extra.map { option(null, it) }
             if (options.isEmpty()) null
@@ -385,6 +407,9 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(needsWrite = false, configMissing = false) }
         message(result)
     }
+
+    /** Forget a launch-wizard setup; the next launch from there runs the wizard again. */
+    fun removeRule(key: String) = viewModelScope.launch { c.launchRules.remove(key) }
 
     fun clearMessage() = _state.update { it.copy(message = null) }
 

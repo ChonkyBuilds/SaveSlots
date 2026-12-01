@@ -1,5 +1,6 @@
 package com.saveslots.domain
 
+import android.content.ComponentName
 import android.content.Context
 import android.util.Xml
 import com.saveslots.data.model.EmulatorDefinition
@@ -52,6 +53,7 @@ class EmulatorDefinitionLoader(private val context: Context) {
         val esde = linkedMapOf<String, String?>()
         val layouts = mutableListOf<SaveLayout>()
         val cores = linkedMapOf<String, String>()
+        val apps = mutableListOf<String>()
         var layout: SaveLayout? = null
 
         while (p.next() != XmlPullParser.END_DOCUMENT) {
@@ -65,6 +67,8 @@ class EmulatorDefinitionLoader(private val context: Context) {
                     }
                     "esde" -> attr("emulator")?.let { esde[it] = attr("base") }
                     "core" -> attr("file")?.let { file -> attr("name")?.let { cores[file] = it } }
+                    // "package/.Activity" or "package/full.Activity", stored in full form.
+                    "app" -> attr("component")?.let(ComponentName::unflattenFromString)?.let { apps += it.flattenToString() }
                     "layout" -> layout = SaveLayout(
                         id = attr("id") ?: "layout${layouts.size}",
                         label = attr("label") ?: "Default",
@@ -84,6 +88,6 @@ class EmulatorDefinitionLoader(private val context: Context) {
                 layout = null
             }
         }
-        return EmulatorDefinition(id, name, systems, esde, layouts, cores)
+        return EmulatorDefinition(id, name, systems, esde, layouts, cores, apps)
     }
 }

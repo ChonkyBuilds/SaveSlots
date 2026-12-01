@@ -4,6 +4,7 @@
 
   <emulator id="..." name="..." systems="nds n3ds | *">
     <esde emulator="NAME" [base="..."]/>   ES-DE find-rule names this applies to; optional default base folder
+    <app component="package/.Activity"/>   An app this definition recognises (launch wizard), and what to start
     <layout id="..." label="..." base="...">   One way the emulator can be set up; user picks one
       <file path="..." [optional="Label"]/>    File(s) relative to base. `*` allowed in the file name.
       <dir path="..." [optional="Label"]/>     Whole folder relative to base.
@@ -20,6 +21,7 @@
 -->
 <emulator id="drastic" name="DraStic" systems="nds">
     <esde emulator="DRASTIC"/>
+    <app component="com.dsemu.drastic/.DraSticActivity"/>
     <layout id="backup" label="DraStic backup folder" base="/storage/emulated/0/DraStic/backup">
         <file path="{romName}.dsv"/>
         <file path="{romName}.sav"/>

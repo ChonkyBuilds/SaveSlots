@@ -9,7 +9,8 @@ import com.saveslots.data.model.EmulatorDefinition
 import com.saveslots.launcher.esde.EsDeCatalog
 import com.saveslots.launcher.esde.EsDeSystem
 
-enum class MatchKind { EXACT, FORK, GENERIC }
+/** How a profile's emulator was found: from ES-DE's rules (EXACT, FORK), by file type (GENERIC), or picked in the launch wizard (MANUAL; never written into ES-DE). */
+enum class MatchKind { EXACT, FORK, GENERIC, MANUAL }
 
 /** An installed app that can launch games of [system], with the ES-DE command to do it. */
 data class EmulatorCandidate(

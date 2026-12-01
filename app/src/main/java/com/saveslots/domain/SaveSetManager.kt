@@ -12,12 +12,14 @@ import java.security.MessageDigest
  * One resolved entry of a save set: a concrete folder, or a file pattern (`*` allowed in the
  * file name) in a concrete directory. [key] names its folder in a slot: the definition entry's
  * index ("0", "1", …) or a [CustomEntry.key] ("c…") for a file / folder the user added.
+ * [rom] is the game's ROM file: never part of a save, even when a pattern like `{romName}.*`
+ * or a tracked folder would include it.
  */
-data class LiveEntry(val key: String, val isDir: Boolean, val file: File) {
+data class LiveEntry(val key: String, val isDir: Boolean, val file: File, val rom: File? = null) {
 
     /** Files currently present for this entry, keyed by path relative to the entry. */
-    fun liveFiles(): Map<String, File> =
-        if (isDir) filesUnder(file)
+    fun liveFiles(): Map<String, File> {
+        val found = if (isDir) filesUnder(file)
         else {
             val name = file.name
             if ('*' !in name) {
@@ -28,6 +30,14 @@ data class LiveEntry(val key: String, val isDir: Boolean, val file: File) {
                     ?.associateBy { it.name }.orEmpty()
             }
         }
+        val romPath = rom?.absoluteFile?.normalize() ?: return found
+        return found.filterValues { it.absoluteFile.normalize() != romPath }
+    }
+
+    /** Whether the game's ROM is inside this (folder) entry, so it can't be cleared wholesale. */
+    val containsRom: Boolean
+        get() = isDir && rom != null &&
+            rom.absoluteFile.normalize().path.startsWith(file.absoluteFile.normalize().path + File.separator)
 }
 
 /**
@@ -64,13 +74,13 @@ class SaveSetManager {
         val own = layout.entries.mapIndexed { i, entry ->
             val default = entry.optionalLabel == null || i in profile.enabledOptionalSet
             TrackableEntry(
-                LiveEntry("$i", entry.isDir, File(base, rom.expand(entry.path)).normalize()),
+                LiveEntry("$i", entry.isDir, File(base, rom.expand(entry.path)).normalize(), rom.romFile),
                 tracked = tracking.overrides[GameTracking.overrideKey(definition.id, i)] ?: default,
                 label = entry.optionalLabel, definitionIndex = i, custom = null
             )
         }
         return own + tracking.custom.map { c ->
-            TrackableEntry(LiveEntry(c.key, c.isDir, File(c.path)), tracked = true, label = null,
+            TrackableEntry(LiveEntry(c.key, c.isDir, File(c.path), rom.romFile), tracked = true, label = null,
                 definitionIndex = null, custom = c)
         }
     }
@@ -147,8 +157,8 @@ class SaveSetManager {
      */
     fun restore(entries: List<LiveEntry>, src: File) {
         for (entry in held(entries, src)) {
-            if (entry.isDir) entry.file.deleteRecursively()
-            else entry.liveFiles().values.forEach { it.delete() }
+            if (entry.isDir && !entry.containsRom) entry.file.deleteRecursively()
+            else entry.liveFiles().values.forEach { it.delete() }   // never the ROM
 
             val stored = File(src, entry.key)
             if (!stored.exists()) continue

@@ -3,6 +3,7 @@ package com.saveslots.launcher.esde
 import com.saveslots.data.db.ProfileEntity
 import com.saveslots.data.model.GameInfo
 import com.saveslots.data.preferences.AppPreferences
+import com.saveslots.domain.MatchKind
 import com.saveslots.launcher.LauncherConfig
 import com.saveslots.launcher.LauncherIntegration
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,9 @@ class EsDeIntegration(
         override suspend fun isWritten() = withContext(Dispatchers.IO) { configWriter.isWritten(esdeDir()) }
 
         override suspend fun write(profiles: List<ProfileEntity>): String {
-            val result = withContext(Dispatchers.IO) { configWriter.write(esdeDir(), catalog(), profiles) }
+            // Launch-wizard profiles belong to other launchers, not ES-DE.
+            val mine = profiles.filter { it.matchKind != MatchKind.MANUAL.name }
+            val result = withContext(Dispatchers.IO) { configWriter.write(esdeDir(), catalog(), mine) }
             return buildString {
                 append("Wrote ${result.commands} emulator option(s) for ${result.systems} system(s) to ${result.systemsFile.parent}. ")
                 if (result.backups.isNotEmpty()) append("Your previous files were backed up (${result.backups.joinToString { it.name }}). ")

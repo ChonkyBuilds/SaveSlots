@@ -47,6 +47,7 @@ app/src/main/
 │   ├── launcher/                    # Launcher support (docs/LAUNCHERS.md)
 │   │   ├── LaunchContract.kt        # Launcher-neutral launch: SS_PROFILE + ROM (ROM_PATH or data URI)
 │   │   ├── LauncherIntegration.kt   # Plugin interface (metadata, optional config) + Launchers registry
+│   │   ├── LaunchRules.kt           # ROM / folder → profile for launches without one (wizard)
 │   │   └── esde/                    # Built-in ES-DE integration: EsDeIntegration, EsDeCatalog
 │   │                                #   (es_systems/es_find_rules from the APK), EsDeConfigWriter
 │   │                                #   (custom_systems), EsDeMetadataReader (gamelist + media)
@@ -63,18 +64,31 @@ app/src/main/
 │       ├── Navigation.kt            # Game launch → slots; app icon → setup
 │       ├── SaveSlotScreen.kt / SaveSlotViewModel.kt   # Slot list + sync-and-swap logic
 │       ├── GameMenu.kt              # Start in the picker: per-game tracked files/folders, link to setup
+│       ├── LaunchWizardScreen.kt / LaunchWizardViewModel.kt  # First launch from an unknown launcher
 │       ├── SetupScreen.kt / SetupViewModel.kt         # Folders, emulator profiles, write config
 │       ├── input/Gamepad.kt         # Controller: keycode → PadButton mapping, dispatcher, PadHandler
 │       ├── input/PadUi.kt           # Button hints, in-window dialogs, on-screen keyboard, focusRing
 │       └── theme/
-└── assets/emulators/                # Save definitions: drastic, melonds, retroarch, citra
+└── assets/emulators/                # Save definitions: drastic, melonds, retroarch, citra, custom
 ```
 
 ### Key concepts
 - **Launchers.** ES-DE is built in (setup, config writing, metadata). Any other launcher works
-  through `LaunchContract` set up by hand (profile id shown in setup), without metadata unless a
-  `LauncherIntegration` exists for it (`SaveSlotsApp.launchers`). Slot logic never depends on a
-  launcher. Setup's emulator discovery still requires ES-DE's catalog.
+  through `LaunchContract` (the emulator's intent + the ROM; `SS_PROFILE` optional), without
+  metadata unless a `LauncherIntegration` exists for it (`SaveSlotsApp.launchers`). Slot logic
+  never depends on a launcher.
+- **Launch wizard** (no `SS_PROFILE`): `LaunchRules` (`launch_rules` table, DB v5) maps a ROM file
+  or its folder to a profile; with none, `LaunchWizardScreen` asks app → system → saves → scope and
+  makes a `MANUAL` profile + rule. Apps are recognised via `<app component>` in save definitions;
+  unrecognised ones use `custom.xml` (`{romName}.*` in a picked folder). The launcher's intent is
+  relayed (its extras are recorded in the profile's command so save detection can read e.g.
+  RetroArch's core/config). MANUAL profiles are never written to ES-DE nor listed under it. Game
+  menu → "Change emulator setup" re-runs it (launches without a profile only). The ROM file is
+  never part of a save (`LiveEntry.rom`), even if a pattern or tracked folder includes it.
+- **Setup page**: General (slot folder, launch delay), Controller, Launcher integrations:
+  one row per registered integration (`SetupUiState.integrations`, status via `integrationStatus`)
+  plus Other launchers; each opens a page inside SetupScreen (`page`, B returns): ES-DE (its folder,
+  ROMs folder, emulators, and the Write button, shown only there) / Other launchers (wizard rules).
 - **Launching knows nothing about emulators.** ES-DE's bundled config is the knowledge base; the
   detector matches installed apps to ES-DE commands: EXACT (package in find rules), FORK (unknown
   package containing an activity class a rule names, e.g. a renamed Azahar build — packages ES-DE
@@ -178,8 +192,8 @@ makes a slot with identical content active, else stores a "Recovered" slot, so n
 overwritten. An open picker re-syncs when the folder changes.
 
 ### Database
-Room, version 4. Write a real `Migration` for schema changes (`MIGRATION_2_3` adds
-`games.activeHash`, `MIGRATION_3_4` adds `game_tracking`): `fallbackToDestructiveMigration()` is still set for missing ones, but it wipes
+Room, version 5. Write a real `Migration` for schema changes (`MIGRATION_2_3` adds
+`games.activeHash`, `MIGRATION_3_4` adds `game_tracking`, `MIGRATION_4_5` adds `launch_rules`): `fallbackToDestructiveMigration()` is still set for missing ones, but it wipes
 profiles and each device's active slots (slots themselves are rebuilt from the slot folder).
 `games(gameKey, activeSlotId, activeHash)`, `save_slots(id, gameKey, slotName, createdAt, lastModifiedAt, contentHash)`,
 `profiles(...)` — see `SaveSlotEntity.kt`.

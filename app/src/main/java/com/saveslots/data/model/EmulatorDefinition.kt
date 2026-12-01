@@ -13,10 +13,15 @@ data class EmulatorDefinition(
     val systems: Set<String>,                 // ES-DE system names, or "*" for any
     val esdeEmulators: Map<String, String?>,  // ES-DE find-rule name -> default base override
     val layouts: List<SaveLayout>,
-    val cores: Map<String, String> = emptyMap()   // libretro core file id -> folder name ({core})
+    val cores: Map<String, String> = emptyMap(),  // libretro core file id -> folder name ({core})
+    /** Apps this definition recognises (launch wizard), as "package/activity" components. */
+    val apps: List<String> = emptyList()
 ) {
     fun supportsSystem(system: String) = "*" in systems || system in systems
     fun layout(id: String) = layouts.firstOrNull { it.id == id }
+
+    /** The activity to start for [packageName] if this definition recognises the app. */
+    fun componentFor(packageName: String): String? = apps.firstOrNull { it.substringBefore('/') == packageName }
 
     companion object {
         const val CORE_VAR = "{core}"

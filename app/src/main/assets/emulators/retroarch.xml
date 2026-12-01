@@ -11,6 +11,9 @@
           systems="gb gbc gba nes fds snes sfc nds n64 virtualboy genesis megadrive mastersystem gamegear sega32x segacd
                    pcengine pcenginecd tg16 psx atari2600 atari7800 atarilynx ngp ngpc wonderswan wonderswancolor">
     <esde emulator="RETROARCH"/>
+    <app component="com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture"/>
+    <app component="com.retroarch.ra32/com.retroarch.browser.retroactivity.RetroActivityFuture"/>
+    <app component="com.retroarch/com.retroarch.browser.retroactivity.RetroActivityFuture"/>
     <layout id="core" label="RetroArch saves folder, sorted by core (RetroArch default)"
             base="/storage/emulated/0/RetroArch/saves/{core}">
         <file path="{romName}.srm"/>

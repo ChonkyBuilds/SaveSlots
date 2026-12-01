@@ -31,6 +31,17 @@ data class GameTrackingEntity(
     val json: String
 )
 
+/**
+ * Which profile plays games launched without one (a launcher SaveSlots has no integration for):
+ * [key] is a ROM folder (every game in it) or a single ROM file (that game only, wins over its
+ * folder). Made by the setup wizard; device-local.
+ */
+@Entity(tableName = "launch_rules")
+data class LaunchRuleEntity(
+    @PrimaryKey val key: String,
+    val profileId: String
+)
+
 @Entity(tableName = "save_slots", indices = [Index("gameKey")])
 data class SaveSlotEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
