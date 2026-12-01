@@ -26,7 +26,7 @@ SaveSlots is an Android app that adds PSP-style named save slots to any retro em
    detected emulators to wrap per system, choose where each keeps its saves, then
    **Write ES-DE configuration** and restart ES-DE.
 2. In ES-DE, pick a `saveslots_*` alternative emulator for a system or a single game.
-3. Launching a game starts SaveSlots (relayed by ES-DE) → carousel of named slots with ES-DE cover art.
+3. Launching a game starts SaveSlots (relayed by ES-DE) → list of named slots next to the ES-DE cover art.
 4. Loading a slot: capture the live save into the active slot if it changed → write the chosen slot to
    the live location (an empty slot clears it) → relay ES-DE's launch intent to the real emulator.
 
@@ -55,7 +55,7 @@ app/src/main/
 │   │   └── EmulatorLauncher.kt      # Relays ES-DE's intent to the real emulator
 │   └── ui/
 │       ├── Navigation.kt            # ES-DE launch → slots; app icon → setup
-│       ├── SaveSlotScreen.kt / SaveSlotViewModel.kt   # Carousel + sync-and-swap logic
+│       ├── SaveSlotScreen.kt / SaveSlotViewModel.kt   # Slot list + sync-and-swap logic
 │       ├── SetupScreen.kt / SetupViewModel.kt         # Folders, emulator profiles, write config
 │       ├── input/Gamepad.kt         # Controller: keycode → PadButton mapping, dispatcher, PadHandler
 │       ├── input/PadUi.kt           # Button hints, in-window dialogs, on-screen keyboard, focusRing
@@ -129,11 +129,15 @@ Facts verified on device:
 `MainActivity` routes every key through `GamepadDispatcher` in the pre-IME stage. Logical buttons
 are named by label (A = confirm, B = back); `ButtonMapping` holds the keycodes for A/B/X/Y
 (standard Android codes by default, changed by the setup wizard, stored in DataStore). B is always
-system back, so overlays close via `BackHandler`. A key not consumed pre-IME arrives again (same
-`KeyEvent` object) at `Activity.dispatchKeyEvent`; the dispatcher ignores that second delivery.
+system back, so overlays close via `BackHandler`. A key not consumed pre-IME arrives again at
+`Activity.dispatchKeyEvent`; the dispatcher ignores that second delivery, matching events by content
+(key, action, times), never by object identity: Android recycles `KeyEvent` objects.
 Two styles:
-- **Slot picker:** explicit `PadHandler` (◀▶/L/R carousel, A load/new, Y rename, X delete, Start
-  settings). The most recently registered handler (topmost overlay) takes all input.
+- **Slot picker:** explicit `PadHandler` (▲▼ select, L/R ±5 rows, A load/new, Y rename, X delete,
+  Start settings); shared Load/Rename/Delete buttons act on the selected row. The most recently
+  registered handler (topmost overlay) takes all input. Handlers must read state live (e.g. the
+  `selected` state var), not values captured at the last recomposition: several presses can arrive
+  before the next one.
 - **Setup:** plain Compose focus navigation; rows are single focus stops with `focusRing()`; A is
   translated to DPAD_CENTER, L/R page by 5 rows. Test with `adb shell input gamepad keyevent KEYCODE_BUTTON_A`.
 

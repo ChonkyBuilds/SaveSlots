@@ -77,8 +77,16 @@ class GamepadDispatcher(private val onBack: () -> Unit) {
     /** Directions whose DOWN we received (see the touch-mode note in [dispatch]). */
     private val directionsDown = mutableSetOf<Int>()
 
-    /** The event most recently passed to [dispatch]; see the first line there. */
-    private var lastEvent: KeyEvent? = null
+    /** Identifies one key event (KeyEvent objects are pooled, so identity can't). */
+    private data class EventStamp(
+        val code: Int, val action: Int, val repeat: Int,
+        val downTime: Long, val eventTime: Long, val deviceId: Int
+    ) {
+        constructor(e: KeyEvent) : this(e.keyCode, e.action, e.repeatCount, e.downTime, e.eventTime, e.deviceId)
+    }
+
+    /** The event most recently passed to [dispatch]; see the first lines there. */
+    private var lastEvent: EventStamp? = null
 
     /** Uptime when our window last gained focus; key presses that began earlier belong to another app. */
     var focusedSince = 0L
@@ -94,10 +102,13 @@ class GamepadDispatcher(private val onBack: () -> Unit) {
      * normal view path (the Activity's super.dispatchKeyEvent).
      */
     fun dispatch(event: KeyEvent, redispatch: (KeyEvent) -> Boolean): Boolean {
-        // An event we didn't consume in the pre-IME stage arrives again at Activity.dispatchKeyEvent
-        // (same object). Handle it once only, otherwise its UP looks like an orphan and is replayed.
-        if (event === lastEvent) return false
-        lastEvent = event
+        // An event we didn't consume in the pre-IME stage arrives again at Activity.dispatchKeyEvent.
+        // Handle it once only, otherwise its UP looks like an orphan and is replayed. Compare by
+        // content, not identity: Android recycles KeyEvent objects, so the next press is often the
+        // very same object.
+        val stamp = EventStamp(event)
+        if (stamp == lastEvent) return false
+        lastEvent = stamp
         val code = event.keyCode
         if (code in SYSTEM_KEYS) return false
         val down = event.action == KeyEvent.ACTION_DOWN

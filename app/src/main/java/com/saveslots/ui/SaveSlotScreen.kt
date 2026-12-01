@@ -1,9 +1,14 @@
-package com.saveslots.ui
+﻿package com.saveslots.ui
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.pager.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -11,25 +16,24 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 import coil.compose.AsyncImage
 import com.saveslots.ui.input.*
 import com.saveslots.ui.theme.*
-import kotlinx.coroutines.launch
-import kotlin.math.absoluteValue
 
-@OptIn(ExperimentalFoundationApi::class)
+/** Rows L / R jump at a time. */
+private const val PAGE_ROWS = 5
+
+/**
+ * Cover art + shared Load / Rename / Delete buttons on the left, the slot list on the right.
+ * The buttons act on the selected row; the last row ("New slot", index == slots.size) creates one.
+ */
 @Composable
 fun SaveSlotScreen(
     state: SaveSlotUiState,
@@ -46,20 +50,36 @@ fun SaveSlotScreen(
     var slotToRename by remember { mutableStateOf<SaveSlotUi?>(null) }
     var slotToDelete by remember { mutableStateOf<SaveSlotUi?>(null) }
 
-    val allItems = state.slots + listOf(null) // null = "New Slot" card
-    val pagerState = rememberPagerState(pageCount = { allItems.size })
-    val scope = rememberCoroutineScope()
+    // Selected row; clamped because a delete can shrink the list under it.
+    var selected by remember { mutableIntStateOf(0) }
+    val sel = selected.coerceIn(0, state.slots.size)
+    val selectedSlot = state.slots.getOrNull(sel)   // null = the "New slot" row
 
-    // Slots arrive asynchronously, so start on the active slot once they first show up.
-    var positioned by remember { mutableStateOf(false) }
-    LaunchedEffect(state.slots) {
-        if (!positioned && state.slots.isNotEmpty()) {
-            positioned = true
-            pagerState.scrollToPage(state.slots.indexOfFirst { it.isActive }.coerceAtLeast(0))
-        }
+    // Slots arrive asynchronously: select the active slot once they first load, and select a newly
+    // created slot (slots are ordered by creation, so it is the last one).
+    var knownCount by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(state.isLoading, state.slots.size) {
+        if (state.isLoading) return@LaunchedEffect
+        val n = state.slots.size
+        val prev = knownCount
+        if (prev == null) selected = state.slots.indexOfFirst { it.isActive }.coerceAtLeast(0)
+        else if (n > prev) selected = n - 1
+        knownCount = n
     }
 
-    // Controller: the carousel is driven directly (no focus involved). The overlays below register
+    // Rows scroll themselves fully into view when selected (see slotRow). A row far off-screen isn't
+    // composed yet, so jump to it first; wait a frame so a just-created row has been laid out.
+    val listState = rememberLazyListState()
+    LaunchedEffect(sel) {
+        withFrameNanos { }
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == sel }) listState.animateScrollToItem(sel)
+    }
+
+    fun primaryAction(slot: SaveSlotUi?) {
+        if (slot == null) showNewSlotDialog = true else onRequestLoad(slot)
+    }
+
+    // Controller: selection is driven directly (no focus involved). The overlays below register
     // their own PadHandler later, so they take over input while shown.
     PadHandler { button ->
         if (state.isSwapping) return@PadHandler
@@ -67,15 +87,19 @@ fun SaveSlotScreen(
             if (button == PadButton.A) onDismissError()
             return@PadHandler
         }
-        val page = pagerState.targetPage   // not currentPage: rapid presses keep stepping
-        val current = allItems.getOrNull(page)
-        fun go(to: Int) = scope.launch { pagerState.animateScrollToPage(to.coerceIn(0, allItems.lastIndex)) }
+        // Read `selected` live, not `sel` / `selectedSlot`: those are from the last recomposition,
+        // and several presses can arrive before the next one (e.g. R then A would load the old row).
+        val cur = selected.coerceIn(0, state.slots.size)
+        val slot = state.slots.getOrNull(cur)
+        fun move(to: Int) { selected = to.coerceIn(0, state.slots.size) }
         when (button) {
-            PadButton.Left, PadButton.L -> go(page - 1)
-            PadButton.Right, PadButton.R -> go(page + 1)
-            PadButton.A -> if (current == null) showNewSlotDialog = true else onRequestLoad(current)
-            PadButton.Y -> current?.let { slotToRename = it }
-            PadButton.X -> current?.let { slotToDelete = it }
+            PadButton.Up -> move(cur - 1)
+            PadButton.Down -> move(cur + 1)
+            PadButton.L -> move(cur - PAGE_ROWS)
+            PadButton.R -> move(cur + PAGE_ROWS)
+            PadButton.A -> primaryAction(slot)
+            PadButton.Y -> slot?.let { slotToRename = it }
+            PadButton.X -> slot?.let { slotToDelete = it }
             PadButton.Start, PadButton.Select -> onNavigateSettings()
             else -> {}
         }
@@ -114,82 +138,50 @@ fun SaveSlotScreen(
                 }
             }
 
-            // Cover art: takes whatever height is left, so the carousel and hints fit short screens.
-            CoverArtSection(
-                coverPath = state.gameInfo?.coverArtPath,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Slot carousel
-            HorizontalPager(
-                state = pagerState,
-                contentPadding = PaddingValues(horizontal = 72.dp),
-                pageSpacing = 12.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp)
-            ) { page ->
-                val offset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                val scale = lerp(0.80f, 1f, 1f - offset.absoluteValue.coerceIn(0f, 1f))
-                val alpha = lerp(0.45f, 1f, 1f - offset.absoluteValue.coerceIn(0f, 1f))
-
-                val item = allItems[page]
-                if (item == null) {
-                    NewSlotCard(
-                        isCenter = page == pagerState.currentPage,
-                        onClick = { showNewSlotDialog = true },
-                        modifier = Modifier
-                            .graphicsLayer { scaleX = scale; scaleY = scale }
-                            .alpha(alpha)
-                            .fillMaxHeight()
-                    )
-                } else {
-                    SlotCard(
-                        slot = item,
-                        isCenter = page == pagerState.currentPage,
-                        onLoad = { onRequestLoad(item) },
-                        onRename = { slotToRename = item },
-                        onDelete = { slotToDelete = item },
-                        modifier = Modifier
-                            .graphicsLayer { scaleX = scale; scaleY = scale }
-                            .alpha(alpha)
-                            .fillMaxHeight()
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Pager dots
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                repeat(allItems.size) { i ->
-                    val selected = i == pagerState.currentPage
-                    Box(
-                        modifier = Modifier
-                            .padding(2.dp)
-                            .size(if (selected) 8.dp else 5.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(if (selected) AccentCyan else CardBorder)
+                // Left: cover art and the actions for the selected row
+                Column(modifier = Modifier.weight(0.4f).fillMaxHeight()) {
+                    CoverArtSection(
+                        coverPath = state.gameInfo?.coverArtPath,
+                        modifier = Modifier.fillMaxWidth().weight(1f)
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SlotActions(
+                        hasSlot = selectedSlot != null,
+                        onPrimary = { primaryAction(selectedSlot) },
+                        onRename = { selectedSlot?.let { slotToRename = it } },
+                        onDelete = { selectedSlot?.let { slotToDelete = it } }
+                    )
+                }
+
+                // Right: the slots, then "New slot"
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(0.6f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    itemsIndexed(state.slots, key = { _, s -> s.id }) { i, slot ->
+                        SlotRow(slot = slot, isSelected = i == sel, onClick = { selected = i })
+                    }
+                    item(key = "new") {
+                        NewSlotRow(
+                            isSelected = sel == state.slots.size,
+                            onClick = { selected = state.slots.size; showNewSlotDialog = true }
+                        )
+                    }
                 }
             }
 
-            val onSlot = allItems.getOrNull(pagerState.currentPage) != null
             PadHints(
-                *listOfNotNull(
-                    "◀▶" to "Choose",
-                    "A" to if (onSlot) "Load" else "New slot",
-                    if (onSlot) "Y" to "Rename" else null,
-                    if (onSlot) "X" to "Delete" else null,
-                    "B" to "Back to ES-DE"
-                ).toTypedArray(),
+                "▲▼" to "Choose",
+                "L R" to "Page",
+                "B" to "Back to ES-DE",
                 modifier = Modifier.navigationBarsPadding().padding(top = 8.dp, bottom = 12.dp)
             )
         }
@@ -251,7 +243,12 @@ fun SaveSlotScreen(
                 text = "Delete \"${slot.name}\"? This cannot be undone.",
                 confirmLabel = "Delete",
                 confirmColor = DangerRed,
-                onConfirm = { onDeleteSlot(slot); slotToDelete = null },
+                onConfirm = {
+                    // Deleting the last slot: select the one above, not the "New slot" row.
+                    val i = state.slots.indexOf(slot)
+                    if (i == state.slots.lastIndex) selected = (i - 1).coerceAtLeast(0)
+                    onDeleteSlot(slot); slotToDelete = null
+                },
                 onDismiss = { slotToDelete = null }
             )
         }
@@ -298,126 +295,111 @@ private fun CoverArtSection(coverPath: String?, modifier: Modifier = Modifier) {
     }
 }
 
+/** Load (or New slot) / Rename / Delete for the selected row. Touch only: the controller uses A/Y/X. */
 @Composable
-private fun SlotCard(
-    slot: SaveSlotUi,
-    isCenter: Boolean,
-    onLoad: () -> Unit,
+private fun SlotActions(
+    hasSlot: Boolean,
+    onPrimary: () -> Unit,
     onRename: () -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier
+    onDelete: () -> Unit
 ) {
-    val borderColor = when {
-        slot.isActive -> ActiveGreen
-        isCenter -> AccentCyan
-        else -> CardBorder
-    }
-
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .border(
-                width = if (isCenter) 2.dp else 1.dp,
-                color = borderColor,
-                shape = RoundedCornerShape(12.dp)
-            ),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = CardSurface)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+    val pad = LocalGamepad.current.padActive
+    val noFocus = Modifier.focusProperties { canFocus = false }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = onPrimary,
+            modifier = noFocus.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = DeepNavy)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = if (slot.hasSave) Icons.Default.Save else Icons.Default.SaveAlt,
-                    contentDescription = null,
-                    tint = if (slot.isActive) ActiveGreen else AccentCyan,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = slot.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (slot.isActive) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Badge(containerColor = ActiveGreen) {
-                        Text("ACTIVE", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
+            if (pad) { PadGlyph("A"); Spacer(Modifier.width(8.dp)) }
+            Text(if (hasSlot) "Load" else "New slot")
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = onRename,
+                enabled = hasSlot,
+                modifier = noFocus.weight(1f),
+                border = BorderStroke(1.dp, CardBorder),
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) {
+                if (pad) { PadGlyph("Y"); Spacer(Modifier.width(6.dp)) }
+                Text("Rename", color = if (hasSlot) TextPrimary else TextSecondary, maxLines = 1)
             }
+            OutlinedButton(
+                onClick = onDelete,
+                enabled = hasSlot,
+                modifier = noFocus.weight(1f),
+                border = BorderStroke(1.dp, if (hasSlot) DangerRed else CardBorder),
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) {
+                if (pad) { PadGlyph("X"); Spacer(Modifier.width(6.dp)) }
+                Text("Delete", color = if (hasSlot) DangerRed else TextSecondary, maxLines = 1)
+            }
+        }
+    }
+}
 
-            Column {
-                if (!slot.hasSave) {
-                    Text("Empty — starts the game fresh", style = MaterialTheme.typography.bodySmall, color = AccentGold)
-                }
-                Text(
-                    text = "Saved: ${slot.lastModifiedAt}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-                Text(
-                    text = "Created: ${slot.createdAt}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-            }
+private val RowShape = RoundedCornerShape(10.dp)
 
-            if (isCenter) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Button(
-                        onClick = onLoad,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan),
-                        contentPadding = PaddingValues(4.dp)
-                    ) {
-                        Text("Load", color = DeepNavy, style = MaterialTheme.typography.labelSmall)
-                    }
-                    OutlinedButton(
-                        onClick = onRename,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(4.dp),
-                        border = BorderStroke(1.dp, CardBorder)
-                    ) {
-                        Text("Rename", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
-                    }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = DangerRed, modifier = Modifier.size(16.dp))
-                    }
+/** Selected row: cyan outline, lighter background, and scrolled fully into view. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.slotRow(isSelected: Boolean, onClick: () -> Unit): Modifier {
+    val bring = remember { BringIntoViewRequester() }
+    LaunchedEffect(isSelected) { if (isSelected) bring.bringIntoView() }
+    return this
+        .bringIntoViewRequester(bring)
+        .fillMaxWidth()
+        .clip(RowShape)
+        .background(if (isSelected) CardSurface else CardSurface.copy(alpha = 0.45f))
+        .border(if (isSelected) 2.dp else 1.dp, if (isSelected) AccentCyan else CardBorder, RowShape)
+        .focusProperties { canFocus = false }
+        .clickable(onClick = onClick)
+        .padding(horizontal = 14.dp, vertical = 7.dp)
+}
+
+@Composable
+private fun SlotRow(slot: SaveSlotUi, isSelected: Boolean, onClick: () -> Unit) {
+    Column(modifier = Modifier.slotRow(isSelected, onClick)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = slot.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (slot.isActive) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Badge(containerColor = ActiveGreen) {
+                    Text("ACTIVE", style = MaterialTheme.typography.labelSmall)
                 }
             }
+        }
+        for (line in listOf(
+            "Saved: ${if (slot.hasSave) slot.lastModifiedAt else "— (empty)"}",
+            "Created: ${slot.createdAt}"
+        )) {
+            Text(
+                text = line,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
 @Composable
-private fun NewSlotCard(isCenter: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Card(
-        onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .border(2.dp, AccentCyan.copy(alpha = if (isCenter) 1f else 0.4f), RoundedCornerShape(12.dp)),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = SlotBlueDark)
+private fun NewSlotRow(isSelected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.slotRow(isSelected, onClick),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(Icons.Default.Add, contentDescription = "New Slot", tint = AccentCyan, modifier = Modifier.size(32.dp))
-            Spacer(modifier = Modifier.height(8.dp))
-            Text("New Slot", color = AccentCyan, style = MaterialTheme.typography.titleMedium)
-        }
+        Icon(Icons.Default.Add, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(20.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Text("New slot", color = AccentCyan, style = MaterialTheme.typography.titleMedium)
     }
 }
-
