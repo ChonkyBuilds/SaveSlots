@@ -15,43 +15,75 @@ enum class PadButton {
 }
 
 /**
- * Which keycode the user's A/B/X/Y buttons send. Defaults are Android's standard gamepad codes;
+ * Which keycode each logical button is sent as. Defaults are Android's standard gamepad codes;
  * the setup wizard overrides them for controllers with a swapped (Nintendo-style) or odd layout.
  */
-data class ButtonMapping(val a: Int, val b: Int, val x: Int, val y: Int) {
+data class ButtonMapping(val codes: Map<PadButton, Int>) {
 
-    fun resolve(keyCode: Int): PadButton? = when (keyCode) {
-        a -> PadButton.A
-        b -> PadButton.B
-        x -> PadButton.X
-        y -> PadButton.Y
-        KeyEvent.KEYCODE_DPAD_UP -> PadButton.Up
-        KeyEvent.KEYCODE_DPAD_DOWN -> PadButton.Down
-        KeyEvent.KEYCODE_DPAD_LEFT -> PadButton.Left
-        KeyEvent.KEYCODE_DPAD_RIGHT -> PadButton.Right
-        KeyEvent.KEYCODE_BUTTON_L1 -> PadButton.L
-        KeyEvent.KEYCODE_BUTTON_R1 -> PadButton.R
-        KeyEvent.KEYCODE_BUTTON_START -> PadButton.Start
-        KeyEvent.KEYCODE_BUTTON_SELECT -> PadButton.Select
-        // Keyboards and TV remotes
-        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> PadButton.A
-        KeyEvent.KEYCODE_ESCAPE -> PadButton.B
-        else -> null
-    }
+    fun code(button: PadButton): Int = codes[button] ?: DEFAULT_CODES.getValue(button)
 
-    fun serialize() = "$a,$b,$x,$y"
+    fun resolve(keyCode: Int): PadButton? =
+        MAPPABLE.firstOrNull { code(it) == keyCode } ?: when (keyCode) {
+            // Fallbacks when the key isn't mapped to anything: keyboards, TV remotes, a D-pad left
+            // as it was after its directions were moved elsewhere.
+            KeyEvent.KEYCODE_DPAD_UP -> PadButton.Up
+            KeyEvent.KEYCODE_DPAD_DOWN -> PadButton.Down
+            KeyEvent.KEYCODE_DPAD_LEFT -> PadButton.Left
+            KeyEvent.KEYCODE_DPAD_RIGHT -> PadButton.Right
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> PadButton.A
+            KeyEvent.KEYCODE_ESCAPE -> PadButton.B
+            else -> null
+        }
+
+    fun with(changes: Map<PadButton, Int>) = ButtonMapping(codes + changes)
+
+    fun serialize() = MAPPABLE.joinToString(",") { "${it.name}=${code(it)}" }
 
     companion object {
-        val DEFAULT = ButtonMapping(
-            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B,
-            KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y
+        /** Every button the user can remap, in wizard order. */
+        val MAPPABLE = listOf(
+            PadButton.A, PadButton.B, PadButton.X, PadButton.Y,
+            PadButton.Up, PadButton.Down, PadButton.Left, PadButton.Right,
+            PadButton.L, PadButton.R, PadButton.Start, PadButton.Select
         )
+        val FACE = MAPPABLE.take(4)
 
-        fun parse(s: String?): ButtonMapping =
-            s?.split(',')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 4 }
-                ?.let { (a, b, x, y) -> ButtonMapping(a, b, x, y) } ?: DEFAULT
+        private val DEFAULT_CODES = mapOf(
+            PadButton.A to KeyEvent.KEYCODE_BUTTON_A, PadButton.B to KeyEvent.KEYCODE_BUTTON_B,
+            PadButton.X to KeyEvent.KEYCODE_BUTTON_X, PadButton.Y to KeyEvent.KEYCODE_BUTTON_Y,
+            PadButton.Up to KeyEvent.KEYCODE_DPAD_UP, PadButton.Down to KeyEvent.KEYCODE_DPAD_DOWN,
+            PadButton.Left to KeyEvent.KEYCODE_DPAD_LEFT, PadButton.Right to KeyEvent.KEYCODE_DPAD_RIGHT,
+            PadButton.L to KeyEvent.KEYCODE_BUTTON_L1, PadButton.R to KeyEvent.KEYCODE_BUTTON_R1,
+            PadButton.Start to KeyEvent.KEYCODE_BUTTON_START, PadButton.Select to KeyEvent.KEYCODE_BUTTON_SELECT
+        )
+        val DEFAULT = ButtonMapping(DEFAULT_CODES)
+
+        /** "A=96,B=97,…"; the old format "a,b,x,y" (face buttons only) is still read. */
+        fun parse(s: String?): ButtonMapping {
+            if (s.isNullOrBlank()) return DEFAULT
+            if ('=' !in s) {
+                val face = s.split(',').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 4 } ?: return DEFAULT
+                return DEFAULT.with(FACE.zip(face).toMap())
+            }
+            val parsed = s.split(',').mapNotNull { entry ->
+                val (name, code) = entry.split('=').takeIf { it.size == 2 } ?: return@mapNotNull null
+                val button = MAPPABLE.firstOrNull { it.name == name } ?: return@mapNotNull null
+                code.toIntOrNull()?.let { button to it }
+            }
+            return DEFAULT.with(parsed.toMap())
+        }
 
         fun keyName(code: Int) = KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_")
+
+        /** The standard keycode Compose focus navigation understands for a direction or A. */
+        fun navigationCode(button: PadButton): Int? = when (button) {
+            PadButton.Up -> KeyEvent.KEYCODE_DPAD_UP
+            PadButton.Down -> KeyEvent.KEYCODE_DPAD_DOWN
+            PadButton.Left -> KeyEvent.KEYCODE_DPAD_LEFT
+            PadButton.Right -> KeyEvent.KEYCODE_DPAD_RIGHT
+            PadButton.A -> KeyEvent.KEYCODE_DPAD_CENTER
+            else -> null
+        }
     }
 }
 
@@ -99,7 +131,8 @@ class GamepadDispatcher(private val onBack: () -> Unit) {
     internal fun unregister(handler: (PadButton) -> Unit) = handlers.remove(handler)
 
     /** While set, the next button press is reported raw (keycode) instead of being dispatched. */
-    internal fun setCapture(onKey: ((Int) -> Unit)?) { capture = onKey }
+    internal fun setCapture(onKey: ((Int) -> Unit)?) { capture = onKey; captureDown.clear() }
+    private val captureDown = mutableSetOf<Int>()
 
     /**
      * Returns true if the event was consumed. [redispatch] sends a translated event down the
@@ -118,7 +151,11 @@ class GamepadDispatcher(private val onBack: () -> Unit) {
         val down = event.action == KeyEvent.ACTION_DOWN
 
         capture?.let { onKey ->
-            if (down && event.repeatCount == 0 && code !in DIRECTION_KEYS) onKey(code)
+            if (down) {
+                if (event.repeatCount == 0) { captureDown += code; onKey(code) }
+            } else if (!captureDown.remove(code) && code in DIRECTION_KEYS && event.downTime >= focusedSince) {
+                onKey(code)   // its DOWN was eaten leaving touch mode (see below)
+            }
             return true
         }
 
@@ -144,8 +181,12 @@ class GamepadDispatcher(private val onBack: () -> Unit) {
             if (press) top(button)
             return true
         }
-        // No handler: Compose focus navigation handles directions; A clicks the focused item.
-        if (orphanUp) redispatch(KeyEvent.changeAction(event, KeyEvent.ACTION_DOWN))   // replay the lost DOWN
+        // No handler: Compose focus navigation handles directions; A clicks the focused item. Both
+        // only understand the standard D-pad codes, so remapped buttons are translated to them.
+        val nav = ButtonMapping.navigationCode(button)
+        fun translated(action: Int) = KeyEvent(event.downTime, event.eventTime, action, nav ?: code,
+            event.repeatCount, event.metaState, event.deviceId, event.scanCode, event.flags, event.source)
+        if (orphanUp) redispatch(translated(KeyEvent.ACTION_DOWN))   // replay the lost DOWN
         // L / R page through long lists: five focus steps up / down.
         if (button == PadButton.L || button == PadButton.R) {
             if (press) {
@@ -163,12 +204,7 @@ class GamepadDispatcher(private val onBack: () -> Unit) {
             }
             return true
         }
-        if (button == PadButton.A && code != KeyEvent.KEYCODE_DPAD_CENTER) {
-            return redispatch(
-                KeyEvent(event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_DPAD_CENTER,
-                    event.repeatCount, event.metaState, event.deviceId, event.scanCode, event.flags, event.source)
-            )
-        }
+        if (nav != null && code != nav) return redispatch(translated(event.action))
         return false
     }
 

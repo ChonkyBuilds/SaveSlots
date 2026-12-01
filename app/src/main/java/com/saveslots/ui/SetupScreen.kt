@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.saveslots.ui
 
 import com.saveslots.SaveSlotsApp
@@ -55,7 +57,7 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
     }
 
     var showAddApp by remember { mutableStateOf(false) }
-    var showButtonWizard by remember { mutableStateOf(false) }
+    var wizardButtons by remember { mutableStateOf<List<PadButton>?>(null) }   // non-null: wizard open
     // Compose's D-pad focus search prefers a focusable already on screen over laying out more list
     // rows, so the back arrow / Write button only take focus once the list's first / last row shows.
     val listState = rememberLazyListState()
@@ -154,14 +156,31 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
                             "on yours, or buttons don't respond, configure them here.",
                         style = MaterialTheme.typography.bodySmall, color = TextSecondary
                     )
-                    Text(
-                        listOf("A" to mapping.a, "B" to mapping.b, "X" to mapping.x, "Y" to mapping.y)
-                            .joinToString("   ") { (l, c) -> "$l = ${ButtonMapping.keyName(c)}" },
-                        color = TextPrimary, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { showButtonWizard = true }, modifier = Modifier.focusRing(CircleShape)) {
-                            Text("Configure buttons…", color = AccentCyan)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ButtonMapping.MAPPABLE.forEach { button ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                PadGlyph(button.glyph())
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    shortKeyName(mapping.code(button)),
+                                    color = TextPrimary, style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        OutlinedButton(onClick = { wizardButtons = ButtonMapping.FACE }, modifier = Modifier.focusRing(CircleShape)) {
+                            Text("Configure A B X Y…", color = AccentCyan)
+                        }
+                        OutlinedButton(onClick = { wizardButtons = ButtonMapping.MAPPABLE }, modifier = Modifier.focusRing(CircleShape)) {
+                            Text("Configure all buttons…", color = AccentCyan)
                         }
                         // Always shown: removing the focused button would throw focus somewhere random.
                         TextButton(onClick = { vm.setButtonMapping(null) }, modifier = Modifier.focusRing(CircleShape)) {
@@ -231,50 +250,108 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
         )
     }
 
-    if (showButtonWizard) {
+    wizardButtons?.let { buttons ->
         ButtonWizard(
-            onDone = { vm.setButtonMapping(it); showButtonWizard = false },
-            onCancel = { showButtonWizard = false }
+            buttons = buttons,
+            current = LocalGamepad.current.mapping,
+            onDone = { vm.setButtonMapping(it); wizardButtons = null },
+            onCancel = { wizardButtons = null }
         )
     }
     } // Box
 }
 
-/** Asks for each face button in turn and records the keycode it sends. */
+/** A keycode's name without the "BUTTON_" prefix (BUTTON_L1 → L1), for compact display. */
+private fun shortKeyName(code: Int) = ButtonMapping.keyName(code).removePrefix("BUTTON_")
+
+private fun PadButton.wizardLabel() = when (this) {
+    PadButton.A -> "A (confirm)"
+    PadButton.B -> "B (back)"
+    PadButton.Up -> "D-pad up"
+    PadButton.Down -> "D-pad down"
+    PadButton.Left -> "D-pad left"
+    PadButton.Right -> "D-pad right"
+    PadButton.L -> "L shoulder"
+    PadButton.R -> "R shoulder"
+    else -> name
+}
+
+/**
+ * Asks for each of [buttons] in turn and records the keycode it sends; the other buttons keep their
+ * [current] codes. Every press is captured, so Skip / Cancel are touch-only (or system back).
+ */
 @Composable
-private fun ButtonWizard(onDone: (ButtonMapping) -> Unit, onCancel: () -> Unit) {
-    val labels = listOf("A (confirm)", "B (back)", "X", "Y")
-    val codes = remember { mutableStateListOf<Int>() }
+private fun ButtonWizard(
+    buttons: List<PadButton>,
+    current: ButtonMapping,
+    onDone: (ButtonMapping) -> Unit,
+    onCancel: () -> Unit
+) {
+    val assigned = remember { mutableStateMapOf<PadButton, Int>() }
+    var step by remember { mutableIntStateOf(0) }
     var warning by remember { mutableStateOf<String?>(null) }
 
-    PadCapture { code ->
-        if (code in codes) {
-            warning = "${ButtonMapping.keyName(code)} is already used — press a different button."
-            return@PadCapture
+    /** The button already using [code]: one set in this run, or one this run doesn't change. */
+    fun owner(code: Int): PadButton? =
+        assigned.entries.firstOrNull { it.value == code }?.key
+            ?: ButtonMapping.MAPPABLE.firstOrNull { it !in buttons && current.code(it) == code }
+
+    fun assign(code: Int) {
+        if (step >= buttons.size) return
+        owner(code)?.let {
+            warning = "${shortKeyName(code)} is already used for ${it.wizardLabel()} — press a different button."
+            return
         }
         warning = null
-        codes += code
-        if (codes.size == labels.size) onDone(ButtonMapping(codes[0], codes[1], codes[2], codes[3]))
+        assigned[buttons[step]] = code
+        if (++step == buttons.size) onDone(current.with(assigned))
     }
+
+    PadCapture(::assign)
     PadOverlay(onDismiss = onCancel) {
-        Text("Configure buttons", color = TextPrimary, style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(12.dp))
-        labels.forEachIndexed { i, label ->
-            val value = codes.getOrNull(i)?.let(ButtonMapping::keyName)
-            Text(
-                (if (i == codes.size) "▶ " else "   ") + "$label:  ${value ?: if (i == codes.size) "press it now" else "…"}",
-                color = if (i == codes.size) AccentCyan else TextPrimary,
-                fontFamily = FontFamily.Monospace
-            )
+        Text(
+            if (buttons.size == ButtonMapping.MAPPABLE.size) "Configure all buttons" else "Configure buttons",
+            color = TextPrimary, style = MaterialTheme.typography.titleLarge
+        )
+        Spacer(Modifier.height(8.dp))
+        buttons.getOrNull(step)?.let {
+            Text("Press ${it.wizardLabel()} on your controller.", color = AccentCyan)
+        }
+        Spacer(Modifier.height(10.dp))
+        // Two columns once there are more than the four face buttons, so the card stays short.
+        val columns = if (buttons.size > 4) buttons.chunked((buttons.size + 1) / 2) else listOf(buttons)
+        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            columns.forEach { column ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    column.forEach { button ->
+                        val i = buttons.indexOf(button)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (i == step) "▶" else " ", color = AccentCyan, fontFamily = FontFamily.Monospace)
+                            Spacer(Modifier.width(6.dp))
+                            PadGlyph(button.glyph())
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                assigned[button]?.let(::shortKeyName) ?: if (i == step) "press it now" else "…",
+                                color = if (i == step) AccentCyan else TextPrimary,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
+            }
         }
         warning?.let { Spacer(Modifier.height(8.dp)); Text(it, color = AccentGold) }
         Spacer(Modifier.height(8.dp))
         Text(
-            "Press the button with that label on your controller.",
+            "Your controller lacks this button? Tap Skip to keep its current setting " +
+                "(${buttons.getOrNull(step)?.let { shortKeyName(current.code(it)) } ?: "—"}).",
             color = TextSecondary, style = MaterialTheme.typography.bodySmall
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onCancel) { Text("Cancel", color = TextSecondary) }
+            TextButton(onClick = { buttons.getOrNull(step)?.let { assign(current.code(it)) } }) {
+                Text("Skip", color = AccentCyan)
+            }
         }
     }
 }

@@ -174,8 +174,11 @@ Facts verified on device:
 
 ### Controller input
 `MainActivity` routes every key through `GamepadDispatcher` in the pre-IME stage. Logical buttons
-are named by label (A = confirm, B = back); `ButtonMapping` holds the keycodes for A/B/X/Y
-(standard Android codes by default, changed by the setup wizard, stored in DataStore). B is always
+are named by label (A = confirm, B = back); `ButtonMapping` holds the keycode of every button
+(A/B/X/Y, D-pad, L/R, Start/Select; standard Android codes by default, changed by the setup wizard —
+face buttons only or all — and stored in DataStore as `A=96,B=97,…`; the old `a,b,x,y` form still
+parses). With no `PadHandler`, remapped directions and A are translated to the DPAD codes Compose
+focus navigation understands. Hint glyphs draw L/R as bumpers (a circle would read as L3/R3). B is always
 system back, so overlays close via `BackHandler`. A key not consumed pre-IME arrives again at
 `Activity.dispatchKeyEvent`; the dispatcher ignores that second delivery, matching events by content
 (key, action, times), never by object identity: Android recycles `KeyEvent` objects.

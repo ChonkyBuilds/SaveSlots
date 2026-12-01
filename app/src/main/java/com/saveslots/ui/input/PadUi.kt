@@ -31,8 +31,34 @@ fun Modifier.focusRing(shape: Shape = RoundedCornerShape(8.dp)): Modifier = comp
         .border(2.dp, if (focused) AccentCyan else Color.Transparent, shape)
 }
 
+/** Shoulder-button outline: the outer top corner rounded like a bumper's, mirrored for R. */
+private val BUMPER_L = RoundedCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 3.dp, bottomStart = 3.dp)
+private val BUMPER_R = RoundedCornerShape(topStart = 5.dp, topEnd = 12.dp, bottomEnd = 3.dp, bottomStart = 3.dp)
+
+/** The label [PadGlyph] draws for a button. */
+fun PadButton.glyph(): String = when (this) {
+    PadButton.Up -> "▲"
+    PadButton.Down -> "▼"
+    PadButton.Left -> "◀"
+    PadButton.Right -> "▶"
+    else -> name.uppercase()
+}
+
 @Composable
 fun PadGlyph(label: String) {
+    if (label == "L" || label == "R") {
+        // Bumper, not a circle: a circled L / R reads as a stick click (L3 / R3).
+        Box(
+            Modifier
+                .padding(vertical = 2.dp)   // same 22dp line height as the round glyphs
+                .size(width = 32.dp, height = 18.dp)
+                .background(TextSecondary, if (label == "L") BUMPER_L else BUMPER_R),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(label, color = DeepNavy, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        return
+    }
     // Circle for single letters, pill for START / SELECT / ◀▶.
     Box(
         Modifier
@@ -46,7 +72,10 @@ fun PadGlyph(label: String) {
     }
 }
 
-/** Row of "(A) Load  (B) Back …" hints; shown only when a controller is in use. */
+/**
+ * Row of "(A) Load  (B) Back …" hints; shown only when a controller is in use. A button label with
+ * spaces ("L R") draws one glyph per button.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PadHints(vararg hints: Pair<String, String>, modifier: Modifier = Modifier) {
@@ -58,7 +87,10 @@ fun PadHints(vararg hints: Pair<String, String>, modifier: Modifier = Modifier) 
     ) {
         hints.forEach { (button, action) ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                PadGlyph(button)
+                button.split(' ').forEachIndexed { i, b ->
+                    if (i > 0) Spacer(Modifier.width(3.dp))
+                    PadGlyph(b)
+                }
                 Spacer(Modifier.width(4.dp))
                 Text(action, color = TextSecondary, style = MaterialTheme.typography.labelMedium)
             }
