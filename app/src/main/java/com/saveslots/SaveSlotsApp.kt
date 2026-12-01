@@ -8,10 +8,11 @@ import com.saveslots.data.repository.SlotStore
 import com.saveslots.domain.EmulatorDefinitionLoader
 import com.saveslots.domain.EmulatorDetector
 import com.saveslots.domain.EmulatorLauncher
-import com.saveslots.domain.EsDeCatalog
-import com.saveslots.domain.EsDeConfigWriter
-import com.saveslots.domain.EsDeMetadataReader
 import com.saveslots.domain.SaveLocationGuesser
+import com.saveslots.launcher.LauncherIntegration
+import com.saveslots.launcher.Launchers
+import com.saveslots.launcher.esde.EsDeCatalog
+import com.saveslots.launcher.esde.EsDeIntegration
 import com.saveslots.domain.SaveSetManager
 import com.saveslots.domain.saveinfo.SaveInfoService
 
@@ -29,8 +30,6 @@ class SaveSlotsApp : Application() {
     val profiles by lazy { database.profileDao() }
     val definitions by lazy { EmulatorDefinitionLoader(this) }
     val detector by lazy { EmulatorDetector(this, definitions) }
-    val configWriter by lazy { EsDeConfigWriter() }
-    val metadataReader by lazy { EsDeMetadataReader(prefs) }
     val saveSets by lazy { SaveSetManager() }
     val locationGuesser by lazy { SaveLocationGuesser(saveSets) }
     val saveInfo by lazy { SaveInfoService() }
@@ -38,4 +37,10 @@ class SaveSlotsApp : Application() {
 
     /** Parsed lazily: reading ES-DE's APK takes a moment and fails if ES-DE isn't installed. */
     val esdeCatalog: EsDeCatalog by lazy { EsDeCatalog.load(this) }
+
+    /** The built-in launcher integration (setup writes its config). */
+    val esde by lazy { EsDeIntegration(prefs) { esdeCatalog } }
+
+    /** Every launcher integration, asked in order (docs/LAUNCHERS.md). Add new ones here. */
+    val launchers by lazy { Launchers(listOf<LauncherIntegration>(esde)) }
 }

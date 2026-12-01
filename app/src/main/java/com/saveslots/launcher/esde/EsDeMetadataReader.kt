@@ -1,4 +1,4 @@
-package com.saveslots.domain
+package com.saveslots.launcher.esde
 
 import android.util.Xml
 import com.saveslots.data.model.GameInfo
@@ -11,17 +11,16 @@ import java.io.File
 
 class EsDeMetadataReader(private val prefs: AppPreferences) {
 
-    suspend fun getGameInfo(romPath: String, systemName: String?): GameInfo =
+    /** Name and cover from ES-DE's gamelist / downloaded media, or null if ES-DE has neither. */
+    suspend fun find(romFile: File, systemName: String?): GameInfo? =
         withContext(Dispatchers.IO) {
-            val romFile = File(romPath)
             val romDisplayName = romFile.nameWithoutExtension
-
             val system = systemName ?: inferSystem(romFile)
             val coverArt = findCoverArt(romFile, romDisplayName, system)
-            val xmlName = readNameFromGamelist(romFile, system) ?: romDisplayName
-
+            val xmlName = readNameFromGamelist(romFile, system)
+            if (coverArt == null && xmlName == null) return@withContext null
             GameInfo(
-                name = xmlName,
+                name = xmlName ?: romDisplayName,
                 coverArtPath = coverArt,
                 systemName = system
             )

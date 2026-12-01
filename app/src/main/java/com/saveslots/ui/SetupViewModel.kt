@@ -12,7 +12,7 @@ import com.saveslots.domain.SaveLocation
 import com.saveslots.domain.layoutForFolder
 import com.saveslots.data.repository.SlotStore
 import com.saveslots.domain.EmulatorCandidate
-import com.saveslots.domain.EsDeCatalog
+import com.saveslots.launcher.esde.EsDeCatalog
 import com.saveslots.domain.InstalledApp
 import com.saveslots.domain.MatchKind
 import com.saveslots.domain.RomIdentity
@@ -127,7 +127,7 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
         c.profiles.allNow().forEach(::refreshDetection)
         // The config is written into the ES-DE folder; if it isn't there (folder changed, or ES-DE
         // reinstalled), ES-DE won't offer our emulators until it's written again.
-        val missing = c.profiles.allNow().isNotEmpty() && withContext(Dispatchers.IO) { !c.configWriter.isWritten(File(esdeDir)) }
+        val missing = c.profiles.allNow().isNotEmpty() && !c.esde.config.isWritten()
         _state.update { it.copy(configMissing = missing) }
         rebuild()
     }
@@ -375,21 +375,15 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
     /** null = back to the standard Android gamepad codes. */
     fun setButtonMapping(m: ButtonMapping?) = viewModelScope.launch { prefs.setButtonMapping(m) }
 
+    /** Writes the profiles into ES-DE's config (the built-in launcher integration). */
     fun writeConfig() = viewModelScope.launch {
-        val cat = catalog ?: return@launch
-        val profiles = c.profiles.allNow()
-        val result = runCatching {
-            withContext(Dispatchers.IO) { c.configWriter.write(File(_state.value.esdeDir), cat, profiles) }
-        }.getOrElse { e ->
+        if (catalog == null) return@launch   // ES-DE couldn't be read; setup shows why
+        val result = runCatching { c.esde.config.write(c.profiles.allNow()) }.getOrElse { e ->
             Log.e(TAG, "Writing ES-DE config failed", e)
             return@launch message("Could not write ES-DE configuration: ${e.message}")
         }
         _state.update { it.copy(needsWrite = false, configMissing = false) }
-        message(buildString {
-            append("Wrote ${result.commands} emulator option(s) for ${result.systems} system(s) to ${result.systemsFile.parent}. ")
-            if (result.backups.isNotEmpty()) append("Your previous files were backed up (${result.backups.joinToString { it.name }}). ")
-            append("Quit and reopen ES-DE to apply. Then pick a saveslots_* entry as the alternative emulator for a system or game.")
-        })
+        message(result)
     }
 
     fun clearMessage() = _state.update { it.copy(message = null) }

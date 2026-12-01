@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Process
 import android.util.Log
+import com.saveslots.launcher.LaunchContract
 
 class EmulatorLauncher {
 
@@ -23,8 +24,9 @@ class EmulatorLauncher {
     }
 
     /**
-     * Relay the intent ES-DE sent us to the real emulator [targetComponent]. ES-DE built it
-     * from its own launch command for that emulator, so action, data, extras and flags are
+     * Relay the launch intent we received to the real emulator [targetComponent]. By the launch
+     * contract ([LaunchContract]) it is what the launcher would have sent the emulator (ES-DE
+     * builds it from its own command for that emulator), so action, data, extras and flags are
      * already right; only the component changes and our own extras are removed.
      *
      * ES-DE's ROM URIs (%ROMSAF%) carry no URI grant: each emulator reads them through the
@@ -38,8 +40,8 @@ class EmulatorLauncher {
         val intent = Intent(original).apply {
             component = target
             flags = (original.flags and FORWARDED_FLAGS) or Intent.FLAG_ACTIVITY_NEW_TASK
-            removeExtra(EsDeConfigWriter.EXTRA_PROFILE)
-            removeExtra(EsDeConfigWriter.EXTRA_ROM_PATH)
+            removeExtra(LaunchContract.EXTRA_PROFILE)
+            removeExtra(LaunchContract.EXTRA_ROM_PATH)
         }
 
         Log.e(TAG, "Forwarding to $intent")  // error level: see MainActivity.parseIntent

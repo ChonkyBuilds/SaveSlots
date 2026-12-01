@@ -21,7 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.saveslots.data.model.LaunchRequest
-import com.saveslots.domain.EsDeConfigWriter
+import com.saveslots.launcher.LaunchContract
 import com.saveslots.ui.SaveSlotsNavHost
 import com.saveslots.ui.input.GamepadDispatcher
 import com.saveslots.ui.input.LocalGamepad
@@ -125,14 +125,15 @@ class MainActivity : ComponentActivity() {
         storagePermLauncher.launch(intent)
     }
 
-    /** A game launch from ES-DE, or null when opened from the launcher icon (→ setup). */
+    /**
+     * A game launch (from ES-DE or any launcher following [LaunchContract]), or null when opened
+     * from the app icon (→ setup).
+     */
     private fun parseIntent(intent: Intent): LaunchRequest? {
         // Logged at error level because some handheld ROMs (e.g. Retroid) drop everything below it.
         @Suppress("DEPRECATION")
         Log.e(TAG,"Launched with $intent extras=${intent.extras?.let { b -> b.keySet().associateWith { b.get(it) } }}")
-        val profileId = intent.getStringExtra(EsDeConfigWriter.EXTRA_PROFILE) ?: return null
-        val romPath = intent.getStringExtra(EsDeConfigWriter.EXTRA_ROM_PATH) ?: return null
-        return LaunchRequest(romPath, profileId, Intent(intent))
+        return LaunchContract.parse(intent)
     }
 
     private companion object {

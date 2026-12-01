@@ -1,4 +1,4 @@
-package com.saveslots.ui
+package com.saveslots.util
 
 import android.net.Uri
 import android.provider.DocumentsContract

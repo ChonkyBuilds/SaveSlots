@@ -38,28 +38,31 @@ SaveSlots is an Android app that adds PSP-style named save slots to any retro em
 app/src/main/
 ├── java/com/saveslots/
 │   ├── SaveSlotsApp.kt              # Application — manual DI, singleton holders
-│   ├── MainActivity.kt              # Parses the ES-DE intent (SS_PROFILE, ROM_PATH); null → setup
+│   ├── MainActivity.kt              # Parses a launch (LaunchContract); null → setup
 │   ├── data/
 │   │   ├── db/                      # Room: games, save_slots, profiles (SaveSlotEntity.kt, SaveSlotDao.kt)
 │   │   ├── model/                   # EmulatorDefinition (save layouts), LaunchRequest, GameInfo
 │   │   ├── preferences/AppPreferences.kt   # DataStore: ES-DE, ROM and slot dirs, launch delay, sort
 │   │   └── repository/SlotStore.kt  # Slot folder (source of truth) + DB index, sync, migration
+│   ├── launcher/                    # Launcher support (docs/LAUNCHERS.md)
+│   │   ├── LaunchContract.kt        # Launcher-neutral launch: SS_PROFILE + ROM (ROM_PATH or data URI)
+│   │   ├── LauncherIntegration.kt   # Plugin interface (metadata, optional config) + Launchers registry
+│   │   └── esde/                    # Built-in ES-DE integration: EsDeIntegration, EsDeCatalog
+│   │                                #   (es_systems/es_find_rules from the APK), EsDeConfigWriter
+│   │                                #   (custom_systems), EsDeMetadataReader (gamelist + media)
+│   ├── util/Paths.kt                # content:// URI → /storage path (pickers, launch data)
 │   ├── domain/
-│   │   ├── EsDeCatalog.kt           # Reads es_systems.xml + es_find_rules.xml out of the ES-DE APK
 │   │   ├── EmulatorDetector.kt      # Installed apps → launch candidates (EXACT / FORK / GENERIC)
-│   │   ├── EsDeConfigWriter.kt      # Writes/merges ES-DE/custom_systems
 │   │   ├── EmulatorDefinitionLoader.kt  # Save definitions: assets/emulators + user dir
 │   │   ├── RomIdentity.kt           # {variables} for a ROM, incl. 3DS title ID from the header
 │   │   ├── SaveSetManager.kt        # Resolve / hash / capture / restore a save set
 │   │   ├── SaveLocationGuesser.kt   # Default save folder per layout + best guess (RetroArch cfg, existing saves)
-│   │   ├── EsDeMetadataReader.kt    # gamelist.xml name + cover art
 │   │   ├── saveinfo/                # Per-slot "player · play time · dex · badges" (reader plugins)
-│   │   └── EmulatorLauncher.kt      # Relays ES-DE's intent to the real emulator
+│   │   └── EmulatorLauncher.kt      # Relays the launcher's intent to the real emulator
 │   └── ui/
-│       ├── Navigation.kt            # ES-DE launch → slots; app icon → setup
+│       ├── Navigation.kt            # Game launch → slots; app icon → setup
 │       ├── SaveSlotScreen.kt / SaveSlotViewModel.kt   # Slot list + sync-and-swap logic
 │       ├── GameMenu.kt              # Start in the picker: per-game tracked files/folders, link to setup
-│       ├── Paths.kt                 # Picker content:// URI → /storage path
 │       ├── SetupScreen.kt / SetupViewModel.kt         # Folders, emulator profiles, write config
 │       ├── input/Gamepad.kt         # Controller: keycode → PadButton mapping, dispatcher, PadHandler
 │       ├── input/PadUi.kt           # Button hints, in-window dialogs, on-screen keyboard, focusRing
@@ -68,6 +71,10 @@ app/src/main/
 ```
 
 ### Key concepts
+- **Launchers.** ES-DE is built in (setup, config writing, metadata). Any other launcher works
+  through `LaunchContract` set up by hand (profile id shown in setup), without metadata unless a
+  `LauncherIntegration` exists for it (`SaveSlotsApp.launchers`). Slot logic never depends on a
+  launcher. Setup's emulator discovery still requires ES-DE's catalog.
 - **Launching knows nothing about emulators.** ES-DE's bundled config is the knowledge base; the
   detector matches installed apps to ES-DE commands: EXACT (package in find rules), FORK (unknown
   package containing an activity class a rule names, e.g. a renamed Azahar build — packages ES-DE

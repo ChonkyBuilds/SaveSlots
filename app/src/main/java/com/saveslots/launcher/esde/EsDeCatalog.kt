@@ -1,4 +1,4 @@
-package com.saveslots.domain
+package com.saveslots.launcher.esde
 
 import android.content.ComponentName
 import android.content.Context

@@ -1,7 +1,8 @@
-package com.saveslots.domain
+package com.saveslots.launcher.esde
 
 import android.content.ComponentName
 import com.saveslots.data.db.ProfileEntity
+import com.saveslots.launcher.LaunchContract
 import java.io.File
 
 /**
@@ -17,8 +18,9 @@ class EsDeConfigWriter {
 
     companion object {
         const val MARKER = "<!-- Managed by SaveSlots: regenerated on every write, manual edits are lost -->"
-        const val EXTRA_PROFILE = "SS_PROFILE"
-        const val EXTRA_ROM_PATH = "ROM_PATH"
+        // The launch contract's extras, filled in by ES-DE (%EXTRA_…%=…) in our commands.
+        private const val EXTRA_PROFILE = LaunchContract.EXTRA_PROFILE
+        private const val EXTRA_ROM_PATH = LaunchContract.EXTRA_ROM_PATH
         private const val INDENT = "        "
         private val SYSTEM_BLOCK = Regex("""(?s)[ \t]*<system>.*?</system>[ \t]*\r?\n?""")
         private val SYSTEM_NAME = Regex("""<name>\s*(.*?)\s*</name>""")

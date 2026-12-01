@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.saveslots.ui.input.*
 import com.saveslots.ui.theme.*
+import com.saveslots.util.treeUriToPath
 
 @Composable
 fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
@@ -448,6 +449,11 @@ private fun OptionCard(o: OptionUi, vm: SetupViewModel, onChangeFolder: () -> Un
                     color = TextSecondary, style = MaterialTheme.typography.bodySmall
                 )
                 o.note?.let { Text(it, color = AccentGold, style = MaterialTheme.typography.bodySmall) }
+                if (o.enabled) {
+                    // For launching through another launcher by hand (docs/LAUNCHERS.md).
+                    Text("Profile ID for other launchers: ${o.profileId}", color = TextSecondary,
+                        style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
                 if (o.definitionName == null) {
                     Text("No save definition for this emulator yet", color = TextSecondary,
                         style = MaterialTheme.typography.bodySmall)

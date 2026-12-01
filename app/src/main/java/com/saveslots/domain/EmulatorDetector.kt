@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import com.saveslots.data.model.EmulatorDefinition
+import com.saveslots.launcher.esde.EsDeCatalog
+import com.saveslots.launcher.esde.EsDeSystem
 
 enum class MatchKind { EXACT, FORK, GENERIC }
 

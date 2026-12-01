@@ -223,7 +223,7 @@ fun SaveSlotScreen(
             PadHints(
                 "▲▼" to "Choose",
                 "L R" to "Page",
-                "B" to "Back to ES-DE",
+                "B" to "Back",   // to whichever launcher started the game
                 modifier = Modifier.navigationBarsPadding().padding(top = 8.dp, bottom = 12.dp)
             )
         }
