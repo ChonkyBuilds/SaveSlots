@@ -9,16 +9,19 @@ import java.security.MessageDigest
  * - [overrides]: definition entries switched on/off for this game ("definitionId:index" → on),
  *   instead of the profile's default (required entries on, optional ones as set in setup).
  * - [custom]: files and folders the user added, by absolute path.
+ * - [hiddenInfo]: save-info fields not shown in this game's slot list (InfoField names).
  */
 data class GameTracking(
     val overrides: Map<String, Boolean> = emptyMap(),
-    val custom: List<CustomEntry> = emptyList()
+    val custom: List<CustomEntry> = emptyList(),
+    val hiddenInfo: Set<String> = emptySet()
 ) {
     fun serialize(): String = JSONObject()
         .put("overrides", JSONObject().apply { overrides.forEach { (k, v) -> put(k, v) } })
         .put("custom", JSONArray().apply {
             custom.forEach { put(JSONObject().put("path", it.path).put("dir", it.isDir)) }
         })
+        .put("hiddenInfo", JSONArray().apply { hiddenInfo.sorted().forEach { put(it) } })
         .toString()
 
     companion object {
@@ -28,7 +31,9 @@ data class GameTracking(
             val j = json?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return GameTracking()
             val o = j.optJSONObject("overrides")
             val c = j.optJSONArray("custom")
+            val h = j.optJSONArray("hiddenInfo")
             return GameTracking(
+                hiddenInfo = (0 until (h?.length() ?: 0)).mapNotNull { h!!.optString(it).ifEmpty { null } }.toSet(),
                 overrides = o?.keys()?.asSequence()?.associateWith { o.optBoolean(it) }.orEmpty(),
                 custom = (0 until (c?.length() ?: 0)).mapNotNull { i ->
                     c!!.optJSONObject(i)?.let { CustomEntry(it.optString("path"), it.optBoolean("dir")) }

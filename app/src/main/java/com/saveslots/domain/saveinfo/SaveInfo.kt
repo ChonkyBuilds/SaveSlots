@@ -18,6 +18,15 @@ import java.io.RandomAccessFile
  * rather than shown wrong, so a heavily changed hack degrades to e.g. name + play time.
  */
 
+/** One part of the summary line; each can be hidden per game (game menu). */
+enum class InfoField(val label: String) {
+    Player("Player name"),
+    PlayTime("Play time"),
+    Pokedex("Pokédex caught / seen"),
+    Badges("Badges"),
+    Champion("Champion (Elite Four beaten)")
+}
+
 /** Play time as the game counts it. */
 data class PlayTime(val hours: Int, val minutes: Int, val seconds: Int) {
     override fun toString() = "%d:%02d".format(hours, minutes)
@@ -45,14 +54,29 @@ data class SaveInfo(
      */
     val isEmpty get() = player == null && (playTime == null || playTime == PlayTime(0, 0, 0))
 
-    /** "RED · 12:34 · 45 caught / 120 seen · 5/8 badges · Champion" */
-    fun summary(): String = listOfNotNull(
-        player,
-        playTime?.toString(),
-        if (seen != null && caught != null) "$caught caught / $seen seen" else null,
-        badges?.let { b -> badgesMax?.let { "$b/$it badges" } ?: "$b badges" },
-        if (champion == true) "Champion" else null
-    ).joinToString(" · ")
+    /** "RED · 12:34 · 45 caught / 120 seen · 5/8 badges · Champion", without the [hidden] fields. */
+    fun summary(hidden: Set<InfoField> = emptySet()): String = InfoField.entries
+        .filter { it !in hidden }
+        .mapNotNull { f ->
+            when (f) {
+                InfoField.Player -> player
+                InfoField.PlayTime -> playTime?.toString()
+                InfoField.Pokedex -> if (seen != null && caught != null) "$caught caught / $seen seen" else null
+                InfoField.Badges -> badges?.let { b -> badgesMax?.let { "$b/$it badges" } ?: "$b badges" }
+                InfoField.Champion -> if (champion == true) "Champion" else null
+            }
+        }
+        .joinToString(" · ")
+
+    /** The fields this save has a value for. */
+    val fields: Set<InfoField>
+        get() = buildSet {
+            if (player != null) add(InfoField.Player)
+            if (playTime != null) add(InfoField.PlayTime)
+            if (seen != null && caught != null) add(InfoField.Pokedex)
+            if (badges != null) add(InfoField.Badges)
+            if (champion == true) add(InfoField.Champion)
+        }
 
     companion object {
         /** [seen] / [caught] if consistent (caught ≤ seen ≤ [dexSize]), else neither. */
@@ -151,6 +175,9 @@ object SaveInfoReaders {
 }
 
 class SaveInfoService(private val readers: List<SaveInfoReader> = SaveInfoReaders.ALL) {
+
+    /** Some reader understands [game]'s saves. */
+    fun supports(game: GameId) = readers.any { it.accepts(game) }
 
     /** Reads the ROM header. File IO. */
     fun identify(romFile: File, system: String, titleId: () -> Long?) = GameId.of(romFile, system, titleId)

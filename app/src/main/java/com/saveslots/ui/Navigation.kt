@@ -75,7 +75,8 @@ fun SaveSlotsNavHost(
                     onToggle = { slotsVm.setTracked(it.key, !it.tracked) },
                     onRemove = { slotsVm.removeCustom(it.key) },
                     onAdd = slotsVm::addCustom,
-                    onNote = slotsVm::showTrackingNote
+                    onNote = slotsVm::showTrackingNote,
+                    onToggleInfo = { slotsVm.setInfoShown(it.field, !it.shown) }
                 )
             )
         }

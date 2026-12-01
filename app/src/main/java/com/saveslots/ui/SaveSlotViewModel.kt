@@ -18,6 +18,8 @@ import com.saveslots.domain.CaptureMismatchException
 import com.saveslots.domain.LiveEntry
 import com.saveslots.domain.RomIdentity
 import com.saveslots.domain.saveinfo.GameId
+import com.saveslots.domain.saveinfo.InfoField
+import com.saveslots.domain.saveinfo.SaveInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -39,8 +41,12 @@ data class SaveSlotUiState(
     val emulatorRunning: Boolean = false,  // load refused: the emulator still has a game open
     val isSwapping: Boolean = false,       // true while capture/restore is in progress
     val tracked: List<TrackedItemUi> = emptyList(),   // the game menu's list (see refreshTracked)
-    val trackingNote: String? = null       // result of the last game-menu change (added, refused, …)
+    val trackingNote: String? = null,      // result of the last game-menu change (added, refused, …)
+    val infoFields: List<InfoFieldUi> = emptyList()   // game menu: save-info fields to show / hide
 )
+
+/** A save-info field in the game menu, shown in the slot list or not. */
+data class InfoFieldUi(val field: InfoField, val label: String, val shown: Boolean)
 
 /** One file / folder in the game menu: what SaveSlots puts in this game's slots. */
 data class TrackedItemUi(
@@ -108,6 +114,9 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             val r = RomIdentity(File(request.romPath), p.system)
             profile = p; definition = def; rom = r
             game = withContext(Dispatchers.IO) { container.saveInfo.identify(r.romFile, p.system) { r.titleId } }
+            hiddenInfo = repo.tracking(r.gameKey).hiddenInfo
+                .mapNotNull { n -> InfoField.entries.firstOrNull { it.name == n } }.toSet()
+            _state.update { it.copy(infoFields = infoFieldsUi()) }
 
             val gameInfo = runCatching { container.metadataReader.getGameInfo(request.romPath, p.system) }.getOrNull()
             _state.update { it.copy(gameInfo = gameInfo, emulatorName = p.sourceLabel) }
@@ -517,7 +526,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         createdAtMs = createdAt,
         savedAtMs = lastModifiedAt,
         hash = contentHash,
-        info = contentHash?.let { infoByHash[it] }
+        info = infoText(contentHash)
     )
 
     // ---- save info (player, play time, Pokédex, badges) ---------------------------------------
@@ -525,8 +534,16 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     /** The game as its ROM header identifies it; set once in init. */
     private var game: GameId? = null
 
-    /** Summary line per slot content hash ("" = nothing readable), so unchanged slots aren't re-read. */
-    private val infoByHash = java.util.concurrent.ConcurrentHashMap<String, String>()   // written off the main thread
+    /**
+     * What each slot's save says, by content hash, so unchanged slots aren't re-read; an empty
+     * SaveInfo means nothing readable. Written off the main thread.
+     */
+    private val infoByHash = java.util.concurrent.ConcurrentHashMap<String, SaveInfo>()
+
+    /** Fields this game's slot list leaves out (game menu; GameTracking.hiddenInfo). */
+    @Volatile private var hiddenInfo: Set<InfoField> = emptySet()
+
+    private fun infoText(hash: String?): String? = hash?.let { infoByHash[it] }?.summary(hiddenInfo)
 
     /** Read the save info of slots not seen yet (by content), then show it. */
     private fun loadInfo(slots: List<SaveSlotUi>) {
@@ -538,14 +555,39 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 for (slot in missing) {
                     // Under the slot lock: a capture swaps the slot's folder.
-                    val text = runCatching {
+                    val info = runCatching {
                         syncLock.withLock { container.saveInfo.read(g, repo.saveDir(key, slot.id)) }
-                    }.getOrNull()?.summary().orEmpty()
-                    infoByHash[slot.hash!!] = text
+                    }.getOrNull()
+                    infoByHash[slot.hash!!] = info ?: SaveInfo()
                 }
             }
-            _state.update { s -> s.copy(slots = s.slots.map { it.copy(info = it.hash?.let(infoByHash::get)) }) }
+            showInfo()
         }
+    }
+
+    /** Re-render every slot's info line (new info read, or fields shown / hidden). */
+    private fun showInfo() = _state.update { s ->
+        s.copy(slots = s.slots.map { it.copy(info = infoText(it.hash)) }, infoFields = infoFieldsUi())
+    }
+
+    /**
+     * The game menu's "shown in the slot list" checkboxes: the fields this game's saves have
+     * (from the slots read so far), or every field if none was readable yet. None for a game no
+     * reader understands.
+     */
+    private fun infoFieldsUi(): List<InfoFieldUi> {
+        val g = game ?: return emptyList()
+        if (!container.saveInfo.supports(g)) return emptyList()
+        val present = infoByHash.values.flatMapTo(mutableSetOf()) { it.fields }
+        val offered = if (present.isEmpty()) InfoField.entries else InfoField.entries.filter { it in present || it in hiddenInfo }
+        return offered.map { InfoFieldUi(it, it.label, it !in hiddenInfo) }
+    }
+
+    /** Show or hide one field in this game's slot list. */
+    fun setInfoShown(field: InfoField, shown: Boolean) {
+        hiddenInfo = if (shown) hiddenInfo - field else hiddenInfo + field
+        showInfo()
+        changeTracking(null) { t -> t.copy(hiddenInfo = hiddenInfo.mapTo(mutableSetOf()) { it.name }) }
     }
 
     private companion object {

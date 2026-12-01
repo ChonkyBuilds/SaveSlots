@@ -28,6 +28,7 @@ private sealed interface MenuRow {
     data class Item(val item: TrackedItemUi) : MenuRow
     data object AddFile : MenuRow
     data object AddFolder : MenuRow
+    data class Info(val field: InfoFieldUi) : MenuRow
     data object Settings : MenuRow
 }
 
@@ -41,15 +42,18 @@ fun GameMenu(
     gameName: String?,
     emulatorName: String?,
     items: List<TrackedItemUi>,
+    infoFields: List<InfoFieldUi>,
     note: String?,
     onToggle: (TrackedItemUi) -> Unit,
+    onToggleInfo: (InfoFieldUi) -> Unit,
     onRemove: (TrackedItemUi) -> Unit,
     onAdd: (path: String, isDir: Boolean) -> Unit,
     onNote: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val rows = items.map { MenuRow.Item(it) } + listOf(MenuRow.AddFile, MenuRow.AddFolder, MenuRow.Settings)
+    val rows = items.map { MenuRow.Item(it) } + listOf(MenuRow.AddFile, MenuRow.AddFolder) +
+        infoFields.map { MenuRow.Info(it) } + MenuRow.Settings
     var highlighted by remember { mutableIntStateOf(0) }
     var toRemove by remember { mutableStateOf<TrackedItemUi?>(null) }
     val noPath = "SaveSlots can only track files on this device's storage (not Downloads or cloud apps)."
@@ -67,6 +71,7 @@ fun GameMenu(
             is MenuRow.Item -> if (row.item.custom) toRemove = row.item else onToggle(row.item)
             MenuRow.AddFile -> filePicker.launch(arrayOf("*/*"))
             MenuRow.AddFolder -> folderPicker.launch(null)
+            is MenuRow.Info -> onToggleInfo(row.field)
             MenuRow.Settings -> onOpenSettings()
             null -> {}
         }
@@ -93,11 +98,22 @@ fun GameMenu(
         val pad = LocalGamepad.current.padActive
         Column(Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState())) {
             rows.forEachIndexed { i, row ->
+                if (row is MenuRow.Info && rows.getOrNull(i - 1) !is MenuRow.Info) {
+                    Text("Shown in the slot list (read from the save)", color = TextSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 2.dp))
+                }
                 MenuRowBox(highlighted = pad && i == highlighted, onClick = { activate(i) }) {
                     when (row) {
                         is MenuRow.Item -> TrackedRow(row.item)
                         MenuRow.AddFile -> ActionText("+  Add a file…")
                         MenuRow.AddFolder -> ActionText("+  Add a folder…")
+                        is MenuRow.Info -> {
+                            Checkbox(checked = row.field.shown, onCheckedChange = null,
+                                colors = CheckboxDefaults.colors(checkedColor = ActiveGreen))
+                            Spacer(Modifier.width(6.dp))
+                            Text(row.field.label, color = TextPrimary)
+                        }
                         MenuRow.Settings -> ActionText("SaveSlots settings…", TextPrimary)
                     }
                 }
@@ -110,7 +126,9 @@ fun GameMenu(
         note?.let { Spacer(Modifier.height(6.dp)); Text(it, color = AccentGold, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(8.dp))
         val onItem = (rows.getOrNull(highlighted) as? MenuRow.Item)?.item
+        val onInfo = (rows.getOrNull(highlighted) as? MenuRow.Info)?.field
         PadHints("▲▼" to "Choose", "A" to when {
+            onInfo != null -> if (onInfo.shown) "Hide" else "Show"
             onItem == null -> "Select"
             onItem.custom -> "Remove"
             onItem.tracked -> "Untick"

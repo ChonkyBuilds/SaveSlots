@@ -96,7 +96,13 @@ app/src/main/
   hacks keep it) and reads a slot's stored files; readers are registered in `SaveInfoReaders.ALL`.
   Pokémon Gen 1–7 are built in (offsets/checksums per PKHeX's documentation of the formats; code
   is our own). Each reader verifies the save's own checksums, and every field is sanity-checked
-  and left out if implausible; a never-played save (no name, 0:00) shows nothing. Read off the
+  and left out if implausible; a never-played save (no name, 0:00) shows nothing. Hacks are read
+  with the base game's offsets, so a field a hack moved can look plausible yet be wrong; where a
+  hack commonly moves data, it is located/validated against an anchor instead (Gen 1: enlarged
+  item bags shift money…Hall of Fame, found where the trainer ID equals the first party Pokémon's
+  OT ID; Gen 2: Pokédex dropped if that check fails). Each field (`InfoField`) can be hidden per
+  game in the game menu ("Shown in the slot list", only for games a reader supports; stored as
+  `GameTracking.hiddenInfo`); the cache keeps parsed `SaveInfo`, so toggling doesn't re-read. Read off the
   main thread under `SlotStore.lock`, cached by content hash. Test against real saves without
   touching slots: `SaveInfoSamplesTest` (JVM) reads a folder of copied saves + 512-byte ROM
   headers given in `SAVEINFO_SAMPLES` (see the test's comment); skipped when unset.

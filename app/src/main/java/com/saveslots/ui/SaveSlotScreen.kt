@@ -37,7 +37,8 @@ class GameMenuActions(
     val onToggle: (TrackedItemUi) -> Unit,
     val onRemove: (TrackedItemUi) -> Unit,
     val onAdd: (path: String, isDir: Boolean) -> Unit,
-    val onNote: (String) -> Unit
+    val onNote: (String) -> Unit,
+    val onToggleInfo: (InfoFieldUi) -> Unit
 )
 
 /**
@@ -278,8 +279,10 @@ fun SaveSlotScreen(
                 gameName = state.gameInfo?.name,
                 emulatorName = state.emulatorName,
                 items = state.tracked,
+                infoFields = state.infoFields,
                 note = state.trackingNote,
                 onToggle = gameMenu.onToggle,
+                onToggleInfo = gameMenu.onToggleInfo,
                 onRemove = gameMenu.onRemove,
                 onAdd = gameMenu.onAdd,
                 onNote = gameMenu.onNote,
