@@ -205,34 +205,67 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * If the live save differs from what the active slot holds, the game was played since: store
-     * it in the active slot, so a live save is never overwritten without being stored somewhere.
-     * With no active slot, a slot with identical content becomes active; otherwise the save goes
-     * into a new slot that becomes active: "Imported save" for a game with no slots yet, else
-     * "Recovered …". Returns the slot now holding the live save
-     * (null if there is no live save) and the live hash.
+     * Store the emulator's current ("live") save if it isn't stored yet, so it's never overwritten
+     * without a copy. Which slot it belongs to is this device's record ([GameEntity]): the active
+     * slot, plus [GameEntity.activeHash], what that slot held when this device last stored or
+     * loaded it. The slot folder may be synced with other devices, so the slot itself can have
+     * changed since. Comparing the three hashes (live, slot now, slot then):
+     * - live == slot now: already stored.
+     * - slot unchanged since (or no record yet): played here → store into the active slot.
+     * - slot changed elsewhere, live unchanged: not played here, the other device's copy is newer
+     *   → store nothing (loading the slot brings the newer save here).
+     * - both changed: a conflict → store the live save in a new slot "<name> (this device, …)",
+     *   which becomes active; the other device's version stays in the original slot.
+     * With no active slot, a slot holding exactly this save becomes active; else the save goes
+     * into a new active slot: "Imported save" for a game with no slots yet, else "Recovered …".
+     * Returns the slot whose stored copy best stands for the live save (null if there is no live
+     * save) and the live hash.
      */
     private suspend fun captureIfChanged(entries: List<LiveEntry>): Pair<Long?, String?> {
         val key = rom!!.gameKey
         val live = saveSets.hashLive(entries) ?: return null to null
-        val active = repo.activeSlotId(key)?.let { repo.slot(it) }
-        if (active != null && active.contentHash == live) return active.id to live
-        if (active == null) {
-            // No active slot (e.g. after switching the slot folder): a slot already holding exactly
-            // this save owns it, rather than storing a duplicate.
-            repo.slotsNow(key).firstOrNull { it.contentHash == live }?.let { same ->
-                repo.setActiveSlot(key, same.id)
-                return same.id to live
+        val game = repo.game(key)
+        val active = game?.activeSlotId?.let { repo.slot(it) }
+        val then = game?.activeHash
+
+        if (active != null) {
+            when {
+                active.contentHash == live -> {
+                    if (then != live) repo.setActiveSlot(key, active.id, live)
+                    return active.id to live
+                }
+                then == null || active.contentHash == then ->
+                    return active.id to captureInto(entries, active.id)
+                live == then -> {
+                    Log.e(TAG, "Slot ${active.id} of $key was updated on another device; nothing to store")
+                    return active.id to live
+                }
+                else -> {
+                    val id = repo.createSlot(key, "${active.slotName} (this device, ${fmt.format(Date())})")
+                    Log.e(TAG, "Slot ${active.id} of $key changed here and on another device; keeping both")
+                    return id to captureInto(entries, id)
+                }
             }
         }
-
-        val ownerId = active?.id ?: repo.createSlot(key,
+        // No active slot (first time here, or after switching slot folders): a slot already
+        // holding exactly this save owns it, rather than storing a duplicate.
+        repo.slotsNow(key).firstOrNull { it.contentHash == live }?.let { same ->
+            repo.setActiveSlot(key, same.id, live)
+            return same.id to live
+        }
+        val id = repo.createSlot(key,
             if (repo.slotsNow(key).isEmpty()) "Imported save" else "Recovered ${fmt.format(Date())}")
-        val (hash, savedAt) = captureVerified(entries, key, ownerId)
-        repo.setSlotContent(ownerId, hash, savedAt)
-        if (active == null) repo.setActiveSlot(key, ownerId)
-        Log.e(TAG, "Captured live save of $key into slot $ownerId")
-        return ownerId to hash
+        return id to captureInto(entries, id)
+    }
+
+    /** Store the live save in [slotId] and make it this device's active slot. Returns the hash. */
+    private suspend fun captureInto(entries: List<LiveEntry>, slotId: Long): String? {
+        val key = rom!!.gameKey
+        val (hash, savedAt) = captureVerified(entries, key, slotId)
+        repo.setSlotContent(slotId, hash, savedAt)
+        repo.setActiveSlot(key, slotId, hash)
+        Log.e(TAG, "Captured live save of $key into slot $slotId")
+        return hash
     }
 
     /**
@@ -258,7 +291,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             }
             Log.e(TAG, "Restored slot ${target.id} (${target.slotName}) of $key")
         }
-        repo.setActiveSlot(key, target.id)
+        repo.setActiveSlot(key, target.id, target.contentHash)
     }
 
     /**

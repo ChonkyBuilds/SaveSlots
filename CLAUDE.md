@@ -77,9 +77,13 @@ app/src/main/
   `/storage/emulated/0/SaveSlots/emulators/` override or add definitions.
 - **Game identity** = system + ROM file name (`games.gameKey`, e.g. `nds/Game (USA).nds`).
 - **Sync uses content hashes, not timestamps.** Each slot stores the SHA-256 of its save set.
-  On load: live hash ≠ active slot's hash → capture into the active slot (or a new "Recovered" slot if
-  none is active), so a live save is never overwritten without being stored. First launch of a game
-  with an existing save adopts it as "Imported save". The capture runs when the picker opens
+  The live save is never overwritten without being stored (`captureIfChanged`). The active slot is
+  per device (`games.activeSlotId`, DB only) together with `activeHash`, what that slot held when this
+  device last stored/loaded it, since a synced slot folder can change the slot on another device:
+  live = slot → nothing; slot unchanged since → capture into it; slot changed elsewhere but live
+  unchanged → nothing (the slot is newer); both changed → live goes into a new "<name> (this device,
+  …)" slot. No active slot → a slot with identical content becomes active, else a new "Recovered"
+  slot ("Imported save" for a game with no slots). The capture runs when the picker opens
   (skipped while the emulator is running) and again before a load (a no-op if unchanged); SaveSlots
   isn't running during play. A slot's "Saved" time is the save file's mtime at capture.
 - **Swaps are verified, not timed.** Copies are fsynced; a capture is committed only if the copy's
@@ -104,14 +108,16 @@ A user-visible folder (default `/storage/emulated/0/SaveSlots/saves`, changeable
 survive uninstalling and can be backed up or synced:
 ```
 {root}/.nomedia
-{root}/{system}/{romFile}/game.json                     {"activeSlotId": 18}
 {root}/{system}/{romFile}/{slotId}/slot.json             id, name, createdAt, savedAt, hash
 {root}/{system}/{romFile}/{slotId}/save/{entryIndex}/... (entryIndex = position in the layout)
 ```
 The folder is the source of truth; the DB is an index `SlotStore.sync` rebuilds per game when its
-picker opens: slot folders → rows (a non-numeric or clashing folder gets a fresh id and is renamed;
-one without slot.json is adopted), rows without a folder are dropped, the active slot comes from
-game.json, and a slot whose files are newer than its slot.json is rehashed (changed outside the app).
+picker opens: slot folders → rows (one without slot.json is adopted), rows without a folder are
+dropped (and stop being active), and a slot whose files are newer than its slot.json is rehashed
+(changed outside the app). Slot ids are random 63-bit numbers so devices sharing the folder never
+reuse one; a folder named by an old counter id (≤ 10⁹), a non-number, or another game's id gets a
+new random id and is renamed (the active slot follows). Nothing device-specific is in the folder:
+an old `game.json` (active slot) is deleted on sync.
 Every change writes the folder first, then the DB. If the root can't be used, the picker shows an
 error and changes nothing. The old private layout (`filesDir/games/{gameKey}/slots/{id}/...`) is
 moved over once, then deleted. `SlotStore.lock` serializes all slot file work.
@@ -122,15 +128,15 @@ the ES-DE folder, so setup checks it's there (`EsDeConfigWriter.isWritten`) and 
 button gold if not. Slots are keyed by system + ROM file name, so a new ROMs folder keeps them. The
 slot folder is SaveSlots' own data: current folder empty → just switch; it has slots → ask "move them
 there" / "start empty there" (target empty) or "use the slots there" (target has slots; never
-merged). Switching to a folder that has slots clears its game.json active markers (the emulators'
-current saves belong to the old folder's slots); the next backup makes a slot with identical content
-active, else stores a "Recovered" slot, so nothing is overwritten. An open picker re-syncs when the
-folder changes.
+merged). After switching, an active slot that isn't in the new folder is dropped; the next backup
+makes a slot with identical content active, else stores a "Recovered" slot, so nothing is
+overwritten. An open picker re-syncs when the folder changes.
 
 ### Database
-Room, `fallbackToDestructiveMigration()` while pre-release (schema changes wipe the DB; slots
-are rebuilt from the slot folder, but profiles and settings are lost).
-`games(gameKey, activeSlotId)`, `save_slots(id, gameKey, slotName, createdAt, lastModifiedAt, contentHash)`,
+Room, version 3. Write a real `Migration` for schema changes (`AppDatabase.MIGRATION_2_3` adds
+`games.activeHash`): `fallbackToDestructiveMigration()` is still set for missing ones, but it wipes
+profiles and each device's active slots (slots themselves are rebuilt from the slot folder).
+`games(gameKey, activeSlotId, activeHash)`, `save_slots(id, gameKey, slotName, createdAt, lastModifiedAt, contentHash)`,
 `profiles(...)` — see `SaveSlotEntity.kt`.
 
 ### ES-DE integration

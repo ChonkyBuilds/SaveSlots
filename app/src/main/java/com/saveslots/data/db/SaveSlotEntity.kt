@@ -11,7 +11,13 @@ import androidx.room.PrimaryKey
 @Entity(tableName = "games")
 data class GameEntity(
     @PrimaryKey val gameKey: String,
-    val activeSlotId: Long?          // slot whose save is currently live in the emulator
+    /** Slot whose save this device's emulator currently holds. Per device: never in the slot folder. */
+    val activeSlotId: Long?,
+    /**
+     * What that slot held (content hash) when this device last stored or loaded it. If the slot's
+     * hash differs now, another device changed it via a synced slot folder.
+     */
+    val activeHash: String? = null
 )
 
 @Entity(tableName = "save_slots", indices = [Index("gameKey")])
