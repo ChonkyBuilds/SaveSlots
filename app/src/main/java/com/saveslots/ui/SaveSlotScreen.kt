@@ -24,6 +24,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.saveslots.data.model.SlotSort
 import com.saveslots.ui.input.*
 import com.saveslots.ui.theme.*
 
@@ -33,6 +34,7 @@ private const val PAGE_ROWS = 5
 /**
  * Cover art + shared Load / Rename / Delete buttons on the left, the slot list on the right.
  * The buttons act on the selected row; the last row ("New slot", index == slots.size) creates one.
+ * The list is in the user's chosen order ([SaveSlotUiState.sort], Select to change).
  */
 @Composable
 fun SaveSlotScreen(
@@ -41,6 +43,7 @@ fun SaveSlotScreen(
     onConfirmLoad: () -> Unit,
     onCancelLoad: () -> Unit,
     onDismissEmulatorRunning: () -> Unit,
+    onSortChange: (SlotSort) -> Unit,
     onCreateSlot: (String) -> Unit,
     onRenameSlot: (SaveSlotUi, String) -> Unit,
     onDeleteSlot: (SaveSlotUi) -> Unit,
@@ -50,22 +53,32 @@ fun SaveSlotScreen(
     var showNewSlotDialog by remember { mutableStateOf(false) }
     var slotToRename by remember { mutableStateOf<SaveSlotUi?>(null) }
     var slotToDelete by remember { mutableStateOf<SaveSlotUi?>(null) }
+    var showSortDialog by remember { mutableStateOf(false) }
 
     // Selected row; clamped because a delete can shrink the list under it.
     var selected by remember { mutableIntStateOf(0) }
     val sel = selected.coerceIn(0, state.slots.size)
     val selectedSlot = state.slots.getOrNull(sel)   // null = the "New slot" row
 
-    // Slots arrive asynchronously: select the active slot once they first load, and select a newly
-    // created slot (slots are ordered by creation, so it is the last one).
-    var knownCount by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(state.isLoading, state.slots.size) {
+    // The list changes under the selection (slots arrive asynchronously, renames and sort changes
+    // reorder it), so follow slots by id: select the active slot on the first load, a newly added
+    // slot when one appears, else keep the selected slot wherever it moved. A deleted slot's
+    // index is kept (clamped), i.e. the next row.
+    var prevSlots by remember { mutableStateOf<List<SaveSlotUi>?>(null) }
+    LaunchedEffect(state.isLoading, state.slots) {
         if (state.isLoading) return@LaunchedEffect
-        val n = state.slots.size
-        val prev = knownCount
-        if (prev == null) selected = state.slots.indexOfFirst { it.isActive }.coerceAtLeast(0)
-        else if (n > prev) selected = n - 1
-        knownCount = n
+        val slots = state.slots
+        val prev = prevSlots
+        if (prev == null) {
+            selected = slots.indexOfFirst { it.isActive }.coerceAtLeast(0)
+        } else {
+            val prevIds = prev.mapTo(HashSet()) { it.id }
+            val added = slots.indexOfFirst { it.id !in prevIds }
+            val keptId = prev.getOrNull(selected)?.id
+            if (added >= 0) selected = added
+            else if (keptId != null) slots.indexOfFirst { it.id == keptId }.takeIf { it >= 0 }?.let { selected = it }
+        }
+        prevSlots = slots
     }
 
     // Rows scroll themselves fully into view when selected (see slotRow). A row far off-screen isn't
@@ -109,7 +122,8 @@ fun SaveSlotScreen(
             PadButton.A -> primaryAction(slot)
             PadButton.Y -> slot?.let { slotToRename = it }
             PadButton.X -> slot?.let { slotToDelete = it }
-            PadButton.Start, PadButton.Select -> onNavigateSettings()
+            PadButton.Start -> onNavigateSettings()
+            PadButton.Select -> showSortDialog = true
             else -> {}
         }
     }
@@ -140,6 +154,12 @@ fun SaveSlotScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                // Current order; tap (or Select) to change it.
+                TextButton(onClick = { showSortDialog = true }, modifier = Modifier.focusProperties { canFocus = false }) {
+                    if (LocalGamepad.current.padActive) { PadGlyph("SELECT"); Spacer(Modifier.width(8.dp)) }
+                    Text(state.sort.label, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                }
+                Spacer(Modifier.width(8.dp))
                 if (LocalGamepad.current.padActive) PadGlyph("START")
                 // Touch only (Start opens settings); unfocusable so it never shows a focus highlight.
                 IconButton(onClick = onNavigateSettings, modifier = Modifier.focusProperties { canFocus = false }) {
@@ -238,6 +258,14 @@ fun SaveSlotScreen(
                 dismissLabel = null,
                 onConfirm = onDismissEmulatorRunning,
                 onDismiss = onDismissEmulatorRunning
+            )
+        }
+
+        if (showSortDialog) {
+            SortDialog(
+                current = state.sort,
+                onPick = { onSortChange(it); showSortDialog = false },
+                onDismiss = { showSortDialog = false }
             )
         }
 
@@ -365,6 +393,42 @@ private fun SlotActions(
                 Text("Delete", color = if (hasSlot) DangerRed else TextSecondary, maxLines = 1)
             }
         }
+    }
+}
+
+/** ▲▼ choose an order, A applies it, B cancels. Touch: tap an order. */
+@Composable
+private fun SortDialog(current: SlotSort, onPick: (SlotSort) -> Unit, onDismiss: () -> Unit) {
+    var highlighted by remember { mutableIntStateOf(SlotSort.ALL.indexOf(current).coerceAtLeast(0)) }
+    PadOverlay(onDismiss = onDismiss, onButton = { b ->
+        // Read `highlighted` live (see the slot list's PadHandler).
+        when (b) {
+            PadButton.Up -> highlighted = (highlighted - 1).coerceAtLeast(0)
+            PadButton.Down -> highlighted = (highlighted + 1).coerceAtMost(SlotSort.ALL.lastIndex)
+            PadButton.A -> onPick(SlotSort.ALL[highlighted])
+            else -> {}
+        }
+    }) {
+        Text("Sort slots by", color = TextPrimary, style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(12.dp))
+        SlotSort.ALL.forEachIndexed { i, option ->
+            val isHighlighted = i == highlighted && LocalGamepad.current.padActive
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RowShape)
+                    .border(2.dp, if (isHighlighted) AccentCyan else Color.Transparent, RowShape)
+                    .focusProperties { canFocus = false }
+                    .clickable { onPick(option) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text(option.label, color = TextPrimary, modifier = Modifier.weight(1f))
+                if (option == current) Icon(Icons.Default.Check, contentDescription = "Current", tint = AccentCyan)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        PadHints("▲▼" to "Choose", "A" to "Apply", "B" to "Cancel")
     }
 }
 

@@ -10,6 +10,8 @@ import com.saveslots.data.db.SaveSlotEntity
 import com.saveslots.data.model.EmulatorDefinition
 import com.saveslots.data.model.GameInfo
 import com.saveslots.data.model.LaunchRequest
+import com.saveslots.data.model.SlotSort
+import com.saveslots.data.model.SortKey
 import com.saveslots.domain.CaptureMismatchException
 import com.saveslots.domain.LiveEntry
 import com.saveslots.domain.RomIdentity
@@ -28,7 +30,8 @@ data class SaveSlotUiState(
     val isLoading: Boolean = true,
     val gameInfo: GameInfo? = null,
     val emulatorName: String? = null,
-    val slots: List<SaveSlotUi> = emptyList(),
+    val slots: List<SaveSlotUi> = emptyList(),   // in [sort] order
+    val sort: SlotSort = SlotSort.DEFAULT,
     val pendingSlot: SaveSlotUi? = null,   // slot awaiting load confirmation
     val error: String? = null,
     val emulatorRunning: Boolean = false,  // load refused: the emulator still has a game open
@@ -41,7 +44,9 @@ data class SaveSlotUi(
     val createdAt: String,
     val lastModifiedAt: String,
     val isActive: Boolean,
-    val hasSave: Boolean             // false for new/empty slots
+    val hasSave: Boolean,            // false for new/empty slots
+    val createdAtMs: Long,
+    val savedAtMs: Long              // meaningful only if hasSave
 )
 
 sealed class SaveSlotEvent {
@@ -88,10 +93,10 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             val gameInfo = runCatching { container.metadataReader.getGameInfo(request.romPath, p.system) }.getOrNull()
             _state.update { it.copy(gameInfo = gameInfo, emulatorName = p.sourceLabel) }
 
-            combine(repo.slotsForGame(r.gameKey), repo.gameFlow(r.gameKey)) { slots, game ->
-                slots.map { it.toUi(isActive = it.id == game?.activeSlotId) }
-            }.onEach { slotUis ->
-                _state.update { it.copy(isLoading = false, slots = slotUis) }
+            combine(repo.slotsForGame(r.gameKey), repo.gameFlow(r.gameKey), container.prefs.slotSort) { slots, game, sort ->
+                sort to sorted(slots.map { it.toUi(isActive = it.id == game?.activeSlotId) }, sort)
+            }.onEach { (sort, slotUis) ->
+                _state.update { it.copy(isLoading = false, slots = slotUis, sort = sort) }
             }.launchIn(viewModelScope)
 
             backUpOnOpen()
@@ -275,6 +280,25 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearError() = _state.update { it.copy(error = null) }
 
+    fun setSort(sort: SlotSort) {
+        viewModelScope.launch { container.prefs.setSlotSort(sort) }
+    }
+
+    /**
+     * Empty slots have no save time, so "Last saved" puts them last in either direction.
+     * Ties (and the name order's case-insensitive ties) fall back to creation order.
+     */
+    private fun sorted(slots: List<SaveSlotUi>, sort: SlotSort): List<SaveSlotUi> {
+        val byKey: Comparator<SaveSlotUi> = when (sort.key) {
+            SortKey.Saved -> compareBy { it.savedAtMs }
+            SortKey.Created -> compareBy { it.createdAtMs }
+            SortKey.Name -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        }
+        val ordered = (if (sort.descending) byKey.reversed() else byKey).thenBy { it.createdAtMs }
+        return if (sort.key == SortKey.Saved) compareBy<SaveSlotUi> { !it.hasSave }.then(ordered).let(slots::sortedWith)
+        else slots.sortedWith(ordered)
+    }
+
     fun onLaunchFailed(message: String) =
         _state.update { it.copy(isSwapping = false, error = message) }
 
@@ -284,7 +308,9 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         createdAt = fmt.format(Date(createdAt)),
         lastModifiedAt = fmt.format(Date(lastModifiedAt)),
         isActive = isActive,
-        hasSave = contentHash != null
+        hasSave = contentHash != null,
+        createdAtMs = createdAt,
+        savedAtMs = lastModifiedAt
     )
 
     private companion object {

@@ -152,7 +152,9 @@ system back, so overlays close via `BackHandler`. A key not consumed pre-IME arr
 Two styles:
 - **Slot picker:** explicit `PadHandler` (▲▼ select, L/R ±5 rows, A load/new, Y rename, X delete (X again
   confirms, any other button cancels),
-  Start settings); shared Load/Rename/Delete buttons act on the selected row. The most recently
+  Select sort order (name / created / last saved, either direction; default last saved, newest
+  first; stored in DataStore for all games), Start settings); selection follows slots by id because
+  renames and sort changes reorder the list; shared Load/Rename/Delete buttons act on the selected row. The most recently
   registered handler (topmost overlay) takes all input. Handlers must read state live (e.g. the
   `selected` state var), not values captured at the last recomposition: several presses can arrive
   before the next one.
