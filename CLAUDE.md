@@ -23,7 +23,7 @@ SaveSlots is an Android app that adds PSP-style named save slots to any retro em
 
 ### User flow
 1. **Setup** (open SaveSlots from the app drawer): confirm the ES-DE and ROMs folders, tick which
-   detected emulators to wrap per system, choose where each keeps its saves, then
+   detected emulators to wrap per system, check (or change) the save folder SaveSlots detected, then
    **Write ES-DE configuration** and restart ES-DE.
 2. In ES-DE, pick a `saveslots_*` alternative emulator for a system or a single game.
 3. Launching a game starts SaveSlots (relayed by ES-DE) → list of named slots next to the ES-DE cover art.
@@ -51,6 +51,7 @@ app/src/main/
 │   │   ├── EmulatorDefinitionLoader.kt  # Save definitions: assets/emulators + user dir
 │   │   ├── RomIdentity.kt           # {variables} for a ROM, incl. 3DS title ID from the header
 │   │   ├── SaveSetManager.kt        # Resolve / hash / capture / restore a save set
+│   │   ├── SaveLocationGuesser.kt   # Default save folder per layout + best guess (RetroArch cfg, existing saves)
 │   │   ├── EsDeMetadataReader.kt    # gamelist.xml name + cover art
 │   │   └── EmulatorLauncher.kt      # Relays ES-DE's intent to the real emulator
 │   └── ui/
@@ -70,6 +71,13 @@ app/src/main/
   knows are never treated as forks), GENERIC (app declares it can VIEW a content:// file).
 - **Profile** (`profiles` table, id like `nds/drastic`): one emulator enabled for one system — the
   ES-DE command it was derived from, target activity, chosen save definition/layout/base folder.
+- **Save location** (profile's layout + base folder). A new profile gets `SaveLocationGuesser`'s
+  guess: RetroArch's own settings (the `retroarch.cfg` named by the command's `%EXTRA_CONFIGFILE%`,
+  readable by SaveSlots (verified on device): `savefile_directory`, `sort_savefiles_enable`,
+  `savefiles_in_content_dir`), else the layout where most of the system's ROMs already have a
+  save, else the first layout. Setup shows only the folder; its Change menu lists each layout with
+  a path preview (the guess marked "Detected") plus Browse. A browsed folder on a per-ROM layout
+  switches to the first layout that has a single folder.
 - **Save definition** (XML): where an emulator family keeps saves. A save is always a **set of files
   and folders** relative to a base folder — no per-emulator code. Variables: `{romName}`, `{romFile}`,
   `{romDir}`, `{system}`, `{titleId}`, `{titleIdLow}`, `{extdataId}` (3DS: from the NCSD/NCCH header at
@@ -206,5 +214,5 @@ only used to obtain a path; file access goes through All Files Access.
 |------------|----------------------------------------------|----------|
 | `drastic`  | DRASTIC                                      | `DraStic/backup/{romName}.dsv` + `.sav` (+ optional `savestates/{romName}_*.dss`) |
 | `melonds`  | MELONDS, MELONDS-NIGHTLY                     | `{romDir}/{romName}.sav` (+ optional `.ml*` states), or a separate folder |
-| `retroarch`| RETROARCH (cartridge-style systems)          | `{romName}.srm` + `.rtc` in RetroArch/saves (pick the per-core subfolder) or next to the ROM |
+| `retroarch`| RETROARCH (cartridge-style systems)          | `{romName}.srm` + `.rtc` in RetroArch/saves/{core} (RetroArch's default sort-by-core; `{core}` from the command's core via the `<core>` table, an existing matching folder wins), flat RetroArch/saves, or next to the ROM |
 | `citra`    | AZAHAR, AZAHARPLUS, LIME3DS, CITRA, CITRA-CANARY | title save folder + extdata folder under the emulator's user folder, by title ID |

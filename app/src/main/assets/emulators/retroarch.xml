@@ -1,14 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   RetroArch (all cores). Format: see drastic.xml
-  With "Sort saves by core" enabled, pick the core's subfolder (e.g. saves/Gambatte) as the base.
+  RetroArch's default ("Sort Saves into Folders by Core Name" on) keeps each core's saves in
+  saves/<core name>; {core} picks that folder from the core in ES-DE's command, via the <core>
+  table below (core file id -> name RetroArch uses; taken from libretro-core-info's corename,
+  checked against a device where possible). An existing folder with a matching name wins.
 -->
 <!-- Only systems whose cores keep a single .srm battery save; e.g. the 3DS Citra core does not. -->
 <emulator id="retroarch" name="RetroArch"
           systems="gb gbc gba nes fds snes sfc nds n64 virtualboy genesis megadrive mastersystem gamegear sega32x segacd
                    pcengine pcenginecd tg16 psx atari2600 atari7800 atarilynx ngp ngpc wonderswan wonderswancolor">
     <esde emulator="RETROARCH"/>
-    <layout id="saves" label="RetroArch saves folder" base="/storage/emulated/0/RetroArch/saves">
+    <layout id="core" label="RetroArch saves folder, sorted by core (RetroArch default)"
+            base="/storage/emulated/0/RetroArch/saves/{core}">
+        <file path="{romName}.srm"/>
+        <file path="{romName}.rtc"/>
+    </layout>
+    <layout id="saves" label="RetroArch saves folder, not sorted by core" base="/storage/emulated/0/RetroArch/saves">
         <file path="{romName}.srm"/>
         <file path="{romName}.rtc"/>
     </layout>
@@ -16,4 +24,68 @@
         <file path="{romName}.srm"/>
         <file path="{romName}.rtc"/>
     </layout>
+
+    <!-- Every core ES-DE's Android config uses for the systems above. -->
+    <core file="DoubleCherryGB" name="DoubleCherryGB"/>
+    <core file="blastem" name="BlastEm"/>
+    <core file="bsnes" name="bsnes"/>
+    <core file="bsnes-jg" name="bsnes-jg"/>
+    <core file="bsnes_hd_beta" name="bsnes-hd beta"/>
+    <core file="bsnes_mercury_accuracy" name="bsnes-mercury Accuracy"/>
+    <core file="clownmdemu" name="ClownMDEmu"/>
+    <core file="desmume" name="DeSmuME"/>
+    <core file="desmume2015" name="DeSmuME 2015"/>
+    <core file="fceumm" name="FCEUmm"/>
+    <core file="gambatte" name="Gambatte"/>
+    <core file="gearboy" name="Gearboy"/>
+    <core file="geargrafx" name="Geargrafx"/>
+    <core file="gearlynx" name="Gearlynx"/>
+    <core file="gearsystem" name="Gearsystem"/>
+    <core file="genesis_plus_gx" name="Genesis Plus GX"/>
+    <core file="genesis_plus_gx_wide" name="Genesis Plus GX Wide"/>
+    <core file="gpsp" name="gpSP"/>
+    <core file="handy" name="Handy"/>
+    <core file="holani" name="Holani"/>
+    <core file="irogb" name="IroGB"/>
+    <core file="mednafen_lynx" name="Beetle Lynx"/>
+    <core file="mednafen_ngp" name="Beetle NeoPop"/>
+    <core file="mednafen_pce" name="Beetle PCE"/>
+    <core file="mednafen_pce_fast" name="Beetle PCE Fast"/>
+    <core file="mednafen_psx" name="Beetle PSX"/>
+    <core file="mednafen_psx_hw" name="Beetle PSX HW"/>
+    <core file="mednafen_supafaust" name="Beetle Supafaust"/>
+    <core file="mednafen_supergrafx" name="Beetle SuperGrafx"/>
+    <core file="mednafen_vb" name="Beetle VB"/>
+    <core file="mednafen_wswan" name="Beetle WonderSwan"/>
+    <core file="melonds" name="melonDS"/>
+    <core file="melondsds" name="melonDS DS"/>
+    <core file="mesen" name="Mesen"/>
+    <core file="mesen-s" name="Mesen-S"/>
+    <core file="mesen2" name="MesenCE"/>
+    <core file="mgba" name="mGBA"/>
+    <!-- Its info file says "mupen64plus_next_gles3"; the core itself reports Mupen64Plus-Next. -->
+    <core file="mupen64plus_next_gles3" name="Mupen64Plus-Next"/>
+    <core file="nestopia" name="Nestopia"/>
+    <core file="noods" name="NooDS"/>
+    <core file="parallel_n64" name="ParaLLEl N64"/>
+    <core file="pcsx_rearmed" name="PCSX-ReARMed"/>
+    <core file="picodrive" name="PicoDrive"/>
+    <core file="prosystem" name="ProSystem"/>
+    <core file="quicknes" name="QuickNES"/>
+    <core file="race" name="RACE"/>
+    <core file="rustynes" name="RustyNES"/>
+    <core file="sameboy" name="SameBoy"/>
+    <core file="skyemu" name="SkyEmu"/>
+    <core file="smsplus" name="SMS Plus GX"/>
+    <core file="snes9x" name="Snes9x"/>
+    <core file="snes9x2005_plus" name="Snes9x 2005 Plus"/>
+    <core file="snes9x2010" name="Snes9x 2010"/>
+    <core file="stella" name="Stella"/>
+    <core file="stella2014" name="Stella 2014"/>
+    <core file="stella2023" name="Stella 2023"/>
+    <core file="swanstation" name="SwanStation"/>
+    <core file="tgbdual" name="TGB Dual"/>
+    <core file="tia" name="Tia"/>
+    <core file="vba_next" name="VBA Next"/>
+    <core file="vbam" name="VBA-M"/>
 </emulator>

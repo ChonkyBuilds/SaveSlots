@@ -12,20 +12,29 @@ data class EmulatorDefinition(
     val name: String,
     val systems: Set<String>,                 // ES-DE system names, or "*" for any
     val esdeEmulators: Map<String, String?>,  // ES-DE find-rule name -> default base override
-    val layouts: List<SaveLayout>
+    val layouts: List<SaveLayout>,
+    val cores: Map<String, String> = emptyMap()   // libretro core file id -> folder name ({core})
 ) {
     fun supportsSystem(system: String) = "*" in systems || system in systems
     fun layout(id: String) = layouts.firstOrNull { it.id == id }
+
+    companion object {
+        const val CORE_VAR = "{core}"
+        private val CORE_FILE = Regex("""/cores/(\S+?)_libretro_android\.so""")
+
+        /** The libretro core an ES-DE command loads ("gambatte" for .../cores/gambatte_libretro_android.so). */
+        fun coreId(command: String): String? = CORE_FILE.find(command)?.groupValues?.get(1)
+    }
 }
 
 data class SaveLayout(
     val id: String,
     val label: String,
-    val base: String,               // may contain variables, e.g. {romDir}
+    val base: String,               // may contain variables, e.g. {romDir}; {core} is resolved at setup
     val entries: List<SaveEntry>
 ) {
     /** True when the base folder differs per ROM, so there is no single folder to pick. */
-    val isPerRom get() = '{' in base
+    val isPerRom get() = '{' in base.replace(EmulatorDefinition.CORE_VAR, "")
 }
 
 data class SaveEntry(

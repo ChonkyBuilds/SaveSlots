@@ -6,6 +6,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.saveslots.SaveSlotsApp
 import com.saveslots.data.db.ProfileEntity
+import com.saveslots.data.model.EmulatorDefinition
+import com.saveslots.domain.LocationGuess
+import com.saveslots.domain.SaveLocation
+import com.saveslots.domain.layoutForFolder
 import com.saveslots.data.repository.SlotStore
 import com.saveslots.domain.EmulatorCandidate
 import com.saveslots.domain.EsDeCatalog
@@ -47,11 +51,21 @@ data class OptionUi(
     val enabled: Boolean,
     val definitionName: String?,          // null = no save definition, can't be enabled
     val definitionChoices: List<Pair<String, String>>,  // (id, name) when the user picks one (generic apps)
-    val layouts: List<Pair<String, String>>,            // (id, label)
-    val layoutId: String?,
-    val baseDir: String?,                 // null when the layout is per-ROM ("next to the ROM")
+    val folder: String?,                  // where saves are looked for, for display
+    val locations: List<LocationChoiceUi>,  // the "Change" menu (without Browse)
+    val canBrowse: Boolean,               // a folder can be picked (some layout isn't per-ROM)
     val optionals: List<OptionalUi>,
     val detected: String?
+)
+
+/** One choice in a profile's save-folder menu: a layout at its default (or detected) folder. */
+data class LocationChoiceUi(
+    val layoutId: String,
+    val baseDir: String,
+    val label: String,
+    val preview: String,                  // the folder it means, for display
+    val selected: Boolean,
+    val detected: String?                 // why SaveSlots thinks the emulator uses it, if it does
 )
 
 data class OptionalUi(val index: Int, val label: String, val enabled: Boolean)
@@ -68,6 +82,8 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
     private var candidates: Map<String, List<EmulatorCandidate>> = emptyMap()
     private var roms: Map<String, List<File>> = emptyMap()
     private val detected = mutableMapOf<String, String>()
+    /** Per profile: each layout's default location, and the guess. Computed off the main thread. */
+    private val locationInfo = mutableMapOf<String, Pair<List<SaveLocation>, LocationGuess>>()
 
     init {
         viewModelScope.launch { reload() }
@@ -156,13 +172,34 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
             definitionName = def?.name,
             definitionChoices = if (match == MatchKind.GENERIC)
                 c.definitions.all().filter { it.supportsSystem(system) }.map { it.id to it.name } else emptyList(),
-            layouts = def?.layouts?.map { it.id to it.label }.orEmpty(),
-            layoutId = layout?.id,
-            baseDir = if (layout?.isPerRom == false) p?.baseDir else null,
+            folder = if (p != null && def != null) describe(def, SaveLocation(p.layoutId, p.baseDir), system) else null,
+            locations = if (p != null && def != null) locationChoices(def, p) else emptyList(),
+            canBrowse = def?.layouts?.any { !it.isPerRom } == true,
             optionals = layout?.entries?.withIndex()?.filter { it.value.optionalLabel != null }
                 ?.map { (i, e) -> OptionalUi(i, e.optionalLabel!!, i in p?.enabledOptionalSet.orEmpty()) }.orEmpty(),
             detected = p?.let { detected[it.id] }
         )
+    }
+
+    /** The "Change" menu: each layout at its default folder, plus the guess if it's none of those. */
+    private fun locationChoices(def: EmulatorDefinition, p: ProfileEntity): List<LocationChoiceUi> {
+        val (defaults, guess) = locationInfo[p.id] ?: return emptyList()
+        fun choice(loc: SaveLocation, label: String) = LocationChoiceUi(
+            layoutId = loc.layoutId, baseDir = loc.baseDir, label = label,
+            preview = describe(def, loc, p.system),
+            selected = loc.layoutId == p.layoutId && loc.baseDir == p.baseDir,
+            detected = guess.reason.takeIf { guess.location == loc && guess.reason != "default" }
+        )
+        val label = { loc: SaveLocation -> def.layout(loc.layoutId)?.label ?: loc.layoutId }
+        return defaults.map { choice(it, label(it)) } +
+            listOfNotNull(guess.location.takeIf { it !in defaults }?.let { choice(it, label(it)) })
+    }
+
+    /** A location for display; a per-ROM one shows an example ROM's folder. */
+    private fun describe(def: EmulatorDefinition, loc: SaveLocation, system: String): String {
+        if (def.layout(loc.layoutId)?.isPerRom != true) return loc.baseDir
+        val example = roms[system]?.firstOrNull()?.let { RomIdentity(it, system).expand(loc.baseDir) }
+        return "Next to each ROM" + (example?.let { ", e.g. $it" } ?: "")
     }
 
     // ---- profile edits ------------------------------------------------------------------------
@@ -173,29 +210,41 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             val cand = candidates.values.flatten().firstOrNull { it.profileId == profileId } ?: return@launch
             val def = cand.definition ?: return@launch message("SaveSlots doesn't know where ${cand.sourceLabel} keeps saves yet.")
-            val layout = def.layouts.first()
-            save(ProfileEntity(
+            save(guessed(def, ProfileEntity(
                 id = cand.profileId, system = cand.system, esdeLabel = cand.esdeLabel,
                 sourceLabel = cand.sourceLabel, command = cand.command,
                 targetComponent = cand.component.flattenToString(), matchKind = cand.match.name,
-                definitionId = def.id, layoutId = layout.id,
-                baseDir = cand.defaultBase?.takeUnless { layout.isPerRom } ?: layout.base
-            ))
+                definitionId = def.id, layoutId = def.layouts.first().id, baseDir = ""
+            ), cand.defaultBase))
         }
         _state.update { it.copy(needsWrite = true) }
     }
 
-    fun setDefinition(profileId: String, definitionId: String) = edit(profileId) { p ->
-        val layout = c.definitions.get(definitionId)?.layouts?.firstOrNull() ?: return@edit p
-        p.copy(definitionId = definitionId, layoutId = layout.id, baseDir = layout.base, enabledOptional = "")
+    /** [p] with its save location set to SaveSlots' best guess (see [SaveLocationGuesser]). */
+    private suspend fun guessed(def: EmulatorDefinition, p: ProfileEntity, esdeDefaultBase: String? = null): ProfileEntity {
+        val g = withContext(Dispatchers.IO) { c.locationGuesser.guess(def, p, roms[p.system].orEmpty(), esdeDefaultBase) }
+        Log.e(TAG, "Save location for ${p.id}: ${g.location} (${g.reason})")
+        return p.copy(layoutId = g.location.layoutId, baseDir = g.location.baseDir, enabledOptional = "")
     }
 
-    fun setLayout(profileId: String, layoutId: String) = edit(profileId) { p ->
-        val layout = c.definitions.get(p.definitionId)?.layout(layoutId) ?: return@edit p
-        p.copy(layoutId = layoutId, baseDir = layout.base, enabledOptional = "")
+    fun setDefinition(profileId: String, definitionId: String) = viewModelScope.launch {
+        val p = c.profiles.get(profileId) ?: return@launch
+        val def = c.definitions.get(definitionId) ?: return@launch
+        save(guessed(def, p.copy(definitionId = definitionId)))
     }
 
-    fun setBaseDir(profileId: String, dir: String) = edit(profileId) { it.copy(baseDir = dir) }
+    /** A choice from the save-folder menu. */
+    fun setLocation(profileId: String, layoutId: String, baseDir: String) = edit(profileId) { p ->
+        if (p.layoutId == layoutId) p.copy(baseDir = baseDir)
+        else p.copy(layoutId = layoutId, baseDir = baseDir, enabledOptional = "")
+    }
+
+    /** A browsed folder; a per-ROM layout has no single folder, so it switches to one that has. */
+    fun setBaseDir(profileId: String, dir: String) = edit(profileId) { p ->
+        val layout = c.definitions.get(p.definitionId)?.layoutForFolder(p.layoutId) ?: return@edit p
+        if (layout.id == p.layoutId) p.copy(baseDir = dir)
+        else p.copy(layoutId = layout.id, baseDir = dir, enabledOptional = "")
+    }
 
     fun setOptional(profileId: String, index: Int, on: Boolean) = edit(profileId) { p ->
         val set = if (on) p.enabledOptionalSet + index else p.enabledOptionalSet - index
@@ -212,12 +261,11 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
             ?: return@launch message("That app doesn't declare that it can open ROM files, so ES-DE can't launch it.")
         val def = cand.definition ?: c.definitions.all().firstOrNull { it.supportsSystem(system) }
             ?: return@launch message("No save definition supports ${sys.fullName}. Add one as XML in SaveSlots/emulators.")
-        val layout = def.layouts.first()
-        save(ProfileEntity(
+        save(guessed(def, ProfileEntity(
             id = cand.profileId, system = system, esdeLabel = cand.esdeLabel, sourceLabel = cand.sourceLabel,
             command = cand.command, targetComponent = cand.component.flattenToString(), matchKind = cand.match.name,
-            definitionId = def.id, layoutId = layout.id, baseDir = layout.base
-        ))
+            definitionId = def.id, layoutId = def.layouts.first().id, baseDir = ""
+        )))
         _state.update { it.copy(needsWrite = true) }
         message("Added ${cand.appLabel} to ${sys.fullName} as ${cand.esdeLabel} (${cand.match.name.lowercase()} match).")
     }
@@ -233,11 +281,18 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
         rebuild()
     }
 
-    /** Count how many of the system's ROMs already have a save where this profile looks. */
+    /**
+     * Count how many of the system's ROMs already have a save where this profile looks, and work
+     * out the save-folder menu (each layout's default, and the guess).
+     */
     private fun refreshDetection(p: ProfileEntity) {
         val def = c.definitions.get(p.definitionId) ?: return
         val list = roms[p.system] ?: return
+        val esdeDefaultBase = candidates[p.system]?.firstOrNull { it.profileId == p.id }?.defaultBase
         viewModelScope.launch {
+            locationInfo[p.id] = withContext(Dispatchers.IO) {
+                c.locationGuesser.defaults(def, p, esdeDefaultBase) to c.locationGuesser.guess(def, p, list, esdeDefaultBase)
+            }
             val text = withContext(Dispatchers.IO) {
                 var found = 0
                 var unreadable = 0

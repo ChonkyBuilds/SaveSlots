@@ -34,7 +34,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -58,6 +60,7 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
 
     var showAddApp by remember { mutableStateOf(false) }
     var wizardButtons by remember { mutableStateOf<List<PadButton>?>(null) }   // non-null: wizard open
+    var folderMenuFor by remember { mutableStateOf<String?>(null) }   // profile id: save-folder menu open
     // Compose's D-pad focus search prefers a focusable already on screen over laying out more list
     // rows, so the back arrow / Write button only take focus once the list's first / last row shows.
     val listState = rememberLazyListState()
@@ -134,7 +137,7 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
                     )
                 }
                 items(system.options, key = { it.profileId }) { option ->
-                    OptionCard(option, vm, ::pickFolder)
+                    OptionCard(option, vm, onChangeFolder = { folderMenuFor = option.profileId })
                 }
             }
             item {
@@ -247,6 +250,16 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
         PadConfirmDialog(
             title = "SaveSlots", text = msg, confirmLabel = "OK", dismissLabel = null,
             onConfirm = vm::clearMessage, onDismiss = vm::clearMessage
+        )
+    }
+
+    folderMenuFor?.let { id ->
+        val o = state.systems.flatMap { it.options }.firstOrNull { it.profileId == id } ?: return@let
+        SaveFolderMenu(
+            o,
+            onPick = { vm.setLocation(id, it.layoutId, it.baseDir); folderMenuFor = null },
+            onBrowse = { folderMenuFor = null; pickFolder { dir -> vm.setBaseDir(id, dir) } },
+            onDismiss = { folderMenuFor = null }
         )
     }
 
@@ -408,7 +421,7 @@ private fun DelayStepper(ms: Int, onChange: (Int) -> Unit) {
 }
 
 @Composable
-private fun OptionCard(o: OptionUi, vm: SetupViewModel, pickFolder: ((String) -> Unit) -> Unit) {
+private fun OptionCard(o: OptionUi, vm: SetupViewModel, onChangeFolder: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -451,15 +464,7 @@ private fun OptionCard(o: OptionUi, vm: SetupViewModel, pickFolder: ((String) ->
                 RadioRow(name, selected = name == o.definitionName) { vm.setDefinition(o.profileId, id) }
             }
         }
-        if (o.layouts.size > 1) {
-            Label("Where are saves stored?")
-            o.layouts.forEach { (id, label) ->
-                RadioRow(label, selected = id == o.layoutId) { vm.setLayout(o.profileId, id) }
-            }
-        }
-        o.baseDir?.let { dir ->
-            FolderRow("Save folder", dir) { pickFolder { vm.setBaseDir(o.profileId, it) } }
-        }
+        o.folder?.let { FolderRow("Save folder", it, onChangeFolder) }
         o.optionals.forEach { opt ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -473,6 +478,76 @@ private fun OptionCard(o: OptionUi, vm: SetupViewModel, pickFolder: ((String) ->
             }
         }
         o.detected?.let { Text(it, color = AccentCyan, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+/**
+ * Where a profile looks for saves: each layout with the folder it means, the one SaveSlots
+ * detected marked, and Browse. ▲▼ choose, A picks, B cancels; touch: tap a choice.
+ */
+@Composable
+private fun SaveFolderMenu(
+    o: OptionUi,
+    onPick: (LocationChoiceUi) -> Unit,
+    onBrowse: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val count = o.locations.size + if (o.canBrowse) 1 else 0
+    var highlighted by remember { mutableIntStateOf(o.locations.indexOfFirst { it.selected }.coerceAtLeast(0)) }
+    fun pick(i: Int) = if (i < o.locations.size) onPick(o.locations[i]) else onBrowse()
+
+    PadOverlay(onDismiss = onDismiss, onButton = { b ->
+        when (b) {
+            PadButton.Up -> highlighted = (highlighted - 1).coerceAtLeast(0)
+            PadButton.Down -> highlighted = (highlighted + 1).coerceAtMost(count - 1)
+            PadButton.A -> if (count > 0) pick(highlighted)
+            else -> {}
+        }
+    }) {
+        Text("Save folder", color = TextPrimary, style = MaterialTheme.typography.titleLarge)
+        Text(o.title, color = TextSecondary)
+        Spacer(Modifier.height(12.dp))
+        val pad = LocalGamepad.current.padActive
+        @Composable
+        fun Choice(i: Int, selected: Boolean, content: @Composable ColumnScope.() -> Unit) {
+            val shape = RoundedCornerShape(10.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .border(2.dp, if (pad && i == highlighted) AccentCyan else Color.Transparent, shape)
+                    .focusProperties { canFocus = false }
+                    .clickable { pick(i) }
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
+                RadioButton(selected = selected, onClick = null)
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f), content = content)
+            }
+        }
+        o.locations.forEachIndexed { i, loc ->
+            Choice(i, loc.selected) {
+                Text(loc.label, color = TextPrimary)
+                Text(loc.preview, color = TextSecondary, style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace)
+                loc.detected?.let {
+                    Text("Detected: $it", color = ActiveGreen, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (o.canBrowse) {
+            val custom = o.locations.none { it.selected }
+            Choice(o.locations.size, custom) {
+                Text("Browse for a folder…", color = AccentCyan)
+                if (custom) o.folder?.let {
+                    Text(it, color = TextSecondary, style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        PadHints("▲▼" to "Choose", "A" to "Select", "B" to "Cancel")
     }
 }
 

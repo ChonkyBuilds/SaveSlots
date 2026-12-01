@@ -8,10 +8,13 @@
       <file path="..." [optional="Label"]/>    File(s) relative to base. `*` allowed in the file name.
       <dir path="..." [optional="Label"]/>     Whole folder relative to base.
     </layout>
+    <core file="gambatte" name="Gambatte"/>    libretro core file id -> folder name, for {core}
   </emulator>
 
   Variables: {romName} (file name without extension), {romFile}, {romDir}, {system},
              {titleId}, {titleIdLow}, {extdataId} (3DS, read from the ROM header).
+  In a layout base only: {core} = the libretro core in ES-DE's command, named via <core>
+             (resolved once, when the profile is set up; see retroarch.xml).
 
   Copy a file to /storage/emulated/0/SaveSlots/emulators/ to override or add emulators.
 -->

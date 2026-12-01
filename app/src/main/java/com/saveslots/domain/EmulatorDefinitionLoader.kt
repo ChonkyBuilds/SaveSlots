@@ -51,6 +51,7 @@ class EmulatorDefinitionLoader(private val context: Context) {
         var systems = emptySet<String>()
         val esde = linkedMapOf<String, String?>()
         val layouts = mutableListOf<SaveLayout>()
+        val cores = linkedMapOf<String, String>()
         var layout: SaveLayout? = null
 
         while (p.next() != XmlPullParser.END_DOCUMENT) {
@@ -63,6 +64,7 @@ class EmulatorDefinitionLoader(private val context: Context) {
                         systems = attr("systems").orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
                     }
                     "esde" -> attr("emulator")?.let { esde[it] = attr("base") }
+                    "core" -> attr("file")?.let { file -> attr("name")?.let { cores[file] = it } }
                     "layout" -> layout = SaveLayout(
                         id = attr("id") ?: "layout${layouts.size}",
                         label = attr("label") ?: "Default",
@@ -82,6 +84,6 @@ class EmulatorDefinitionLoader(private val context: Context) {
                 layout = null
             }
         }
-        return EmulatorDefinition(id, name, systems, esde, layouts)
+        return EmulatorDefinition(id, name, systems, esde, layouts, cores)
     }
 }
