@@ -1,5 +1,8 @@
 package com.saveslots.ui
 
+import com.saveslots.SaveSlotsApp
+import com.saveslots.domain.EmulatorLauncher
+import androidx.compose.ui.platform.LocalContext
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -137,6 +140,7 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
             item {
                 Section("3 · Behaviour") {
                     DelayStepper(state.launchDelayMs, vm::setLaunchDelay)
+                    RunningCheckStatus()
                 }
             }
             item {
@@ -242,6 +246,23 @@ private fun ButtonWizard(onDone: (ButtonMapping) -> Unit, onCancel: () -> Unit) 
 }
 
 /** Launch delay as a stepper: ◀▶ adjust it when focused (a text field is unusable with a controller). */
+/** Whether SaveSlots may detect an emulator left running (see EmulatorLauncher.isRunning). */
+@Composable
+private fun RunningCheckStatus() {
+    val context = LocalContext.current
+    // Re-checked on every recomposition (cheap).
+    val on = (context.applicationContext as SaveSlotsApp).emulatorLauncher.canDetectRunning(context)
+    val text = if (on) {
+        "Running-emulator check: on. Before swapping saves, SaveSlots warns if the emulator " +
+            "still has a game open."
+    } else {
+        "Running-emulator check: off. Optional: to be warned when an emulator still has a game " +
+            "open (it could overwrite the swapped save), run once from a PC:\n" +
+            EmulatorLauncher.GRANT_COMMAND
+    }
+    Text(text, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+}
+
 @Composable
 private fun DelayStepper(ms: Int, onChange: (Int) -> Unit) {
     fun step(d: Int) = onChange((ms + d).coerceIn(0, 5000))

@@ -63,6 +63,7 @@ fun SaveSlotsNavHost(
                 onRequestLoad = slotsVm::requestLoadSlot,
                 onConfirmLoad = slotsVm::confirmLoadSlot,
                 onCancelLoad = slotsVm::cancelLoad,
+                onDismissEmulatorRunning = slotsVm::dismissEmulatorRunning,
                 onCreateSlot = slotsVm::createSlot,
                 onRenameSlot = slotsVm::renameSlot,
                 onDeleteSlot = slotsVm::deleteSlot,

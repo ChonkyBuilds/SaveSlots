@@ -40,6 +40,7 @@ fun SaveSlotScreen(
     onRequestLoad: (SaveSlotUi) -> Unit,
     onConfirmLoad: () -> Unit,
     onCancelLoad: () -> Unit,
+    onDismissEmulatorRunning: () -> Unit,
     onCreateSlot: (String) -> Unit,
     onRenameSlot: (SaveSlotUi, String) -> Unit,
     onDeleteSlot: (SaveSlotUi) -> Unit,
@@ -221,6 +222,22 @@ fun SaveSlotScreen(
                 confirmLabel = "Load",
                 onConfirm = onConfirmLoad,
                 onDismiss = onCancelLoad
+            )
+        }
+
+        // Load refused because the emulator still has a game open (nothing was changed).
+        if (state.emulatorRunning) {
+            val emulator = state.emulatorName ?: "The emulator"
+            PadConfirmDialog(
+                title = "Close $emulator first",
+                text = "$emulator still has a game open in the background. If it stays open, it " +
+                    "could later write that game's save over the slot you load.\n\n" +
+                    "Quit the game in $emulator (from its menu, not just Home), then load the slot " +
+                    "again. Nothing has been changed.",
+                confirmLabel = "OK",
+                dismissLabel = null,
+                onConfirm = onDismissEmulatorRunning,
+                onDismiss = onDismissEmulatorRunning
             )
         }
 

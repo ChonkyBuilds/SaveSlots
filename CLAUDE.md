@@ -81,6 +81,22 @@ app/src/main/
   none is active), so a live save is never overwritten without being stored. First launch of a game
   with an existing save adopts it as "Imported save". Saves are only captured on the *next* launch
   through SaveSlots (it isn't running during play).
+- **Swaps are verified, not timed.** Copies are fsynced; a capture is committed only if the copy's
+  hash equals the live hash taken just before it, and a restore must make the live hash equal the
+  slot's stored copy. Each gets 2 attempts, then the load fails without launching (a failed restore
+  puts the previous save back).
+- **Emulator left running** (Home instead of quitting) still holds the old save in memory and can
+  write it over the swapped one after launch, which no pre-launch check can see. Android gives apps
+  no way to see or (since Android 14) stop other apps' processes, so `EmulatorLauncher.isRunning`
+  reads `dumpsys activity activities` ("* Hist" rows), before the load confirmation (and again before
+  the swap). If the emulator has a live activity, the load
+  is refused with a "close it first" prompt and nothing is touched: it guards against a user
+  mistake rather than fixing it. No closing/killing on purpose: an app's `am kill` / `force-stop`
+  of another app does nothing on Android 14 (verified), and killing would lose saves still held in
+  memory. It needs
+  DUMP + PACKAGE_USAGE_STATS, both grantable only via `adb shell pm grant` (dev.ps1 install does it);
+  without them the check is skipped. dumpsys needs the usage-stats *permission*, not just the AppOp
+  that Settings → Usage access sets.
 
 ### Internal save storage layout
 ```

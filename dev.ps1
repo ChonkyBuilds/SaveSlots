@@ -31,7 +31,12 @@ function Build   { & "$PSScriptRoot\gradlew.bat" assembleDebug; if ($LASTEXITCOD
 function Install { & "$PSScriptRoot\gradlew.bat" installDebug;  if ($LASTEXITCODE -ne 0) { throw "install failed" } }
 
 # MANAGE_EXTERNAL_STORAGE is an AppOps permission, not a runtime one, so `pm grant` can't set it.
-function Grant { Adb shell appops set $Pkg MANAGE_EXTERNAL_STORAGE allow }
+# Running-emulator check: DUMP and PACKAGE_USAGE_STATS are "development" permissions only `pm grant` can give.
+function Grant {
+    Adb shell appops set $Pkg MANAGE_EXTERNAL_STORAGE allow
+    Adb shell pm grant $Pkg android.permission.DUMP
+    Adb shell pm grant $Pkg android.permission.PACKAGE_USAGE_STATS
+}
 
 # Fire the intent a `saveslots_*` command in ES-DE sends: SS_PROFILE + ROM_PATH, plus the ROM as a
 # SAF content URI like %ROMSAF%. Without real ES-DE the emulator itself may fail to open the ROM,

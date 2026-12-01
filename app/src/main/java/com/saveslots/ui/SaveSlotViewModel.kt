@@ -10,6 +10,8 @@ import com.saveslots.data.db.SaveSlotEntity
 import com.saveslots.data.model.EmulatorDefinition
 import com.saveslots.data.model.GameInfo
 import com.saveslots.data.model.LaunchRequest
+import com.saveslots.domain.CaptureMismatchException
+import com.saveslots.domain.LiveEntry
 import com.saveslots.domain.RomIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -27,6 +29,7 @@ data class SaveSlotUiState(
     val slots: List<SaveSlotUi> = emptyList(),
     val pendingSlot: SaveSlotUi? = null,   // slot awaiting load confirmation
     val error: String? = null,
+    val emulatorRunning: Boolean = false,  // load refused: the emulator still has a game open
     val isSwapping: Boolean = false        // true while capture/restore is in progress
 )
 
@@ -103,9 +106,41 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         Log.e(TAG, "Adopted existing save of ${r.gameKey} as slot $id")
     }
 
-    fun requestLoadSlot(slot: SaveSlotUi) = _state.update { it.copy(pendingSlot = slot) }
+    /** True while [requestLoadSlot] checks the emulator, so repeated presses don't stack up. */
+    private var checkingEmulator = false
+
+    /**
+     * Ask to load [slot]. The running-emulator check comes first, so a load that would be refused
+     * never shows the confirmation dialog.
+     */
+    fun requestLoadSlot(slot: SaveSlotUi) {
+        if (checkingEmulator) return
+        checkingEmulator = true
+        viewModelScope.launch {
+            try {
+                if (emulatorRunning()) _state.update { it.copy(emulatorRunning = true) }
+                else _state.update { it.copy(pendingSlot = slot) }
+            } finally {
+                checkingEmulator = false
+            }
+        }
+    }
 
     fun cancelLoad() = _state.update { it.copy(pendingSlot = null) }
+
+    fun dismissEmulatorRunning() = _state.update { it.copy(emulatorRunning = false) }
+
+    /**
+     * Guard against a user mistake: an emulator left open (Home instead of quitting) still holds
+     * its save in memory and may write it over the swapped one later. Loads are refused while it
+     * is, touching nothing; the user quits the game and loads again. False if we can't tell.
+     */
+    private suspend fun emulatorRunning(): Boolean {
+        val p = profile ?: return false
+        return withContext(Dispatchers.IO) {
+            container.emulatorLauncher.isRunning(getApplication(), p.targetComponent)
+        } == true
+    }
 
     fun confirmLoadSlot() {
         val target = _state.value.pendingSlot ?: return
@@ -113,6 +148,11 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _state.update { it.copy(isSwapping = true, pendingSlot = null) }
             try {
+                // Checked again right before touching files, in case it was started meanwhile.
+                if (emulatorRunning()) {
+                    _state.update { it.copy(isSwapping = false, emulatorRunning = true) }
+                    return@launch
+                }
                 withContext(Dispatchers.IO) { syncAndSwap(target.id) }
                 delay(container.prefs.launchDelayMs.first().toLong())
                 _events.emit(SaveSlotEvent.LaunchEmulator(p.targetComponent))
@@ -128,26 +168,67 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
      *    since — store it in the active slot (or a new "Recovered" slot if none is active), so a
      *    live save is never overwritten without being stored somewhere.
      * 2. Swap: write the target slot to the live location (an empty slot clears it).
+     * Both steps are verified by hash and throw (so nothing is launched) if the copy doesn't match.
      */
     private suspend fun syncAndSwap(targetId: Long) {
         val (p, def, r) = Triple(profile!!, definition!!, rom!!)
         val key = r.gameKey
         val entries = saveSets.resolve(p, def, r)
-        val live = saveSets.hashLive(entries)
+        var live = saveSets.hashLive(entries)
         val active = repo.activeSlotId(key)?.let { repo.slot(it) }
+        var liveOwner = active?.id?.takeIf { live != null }   // slot holding a copy of the live save
 
         if (live != null && live != active?.contentHash) {
             val ownerId = active?.id ?: repo.createSlot(key, "Recovered ${fmt.format(Date())}")
-            repo.setSlotContent(ownerId, saveSets.capture(entries, key, ownerId))
+            live = captureVerified(entries, key, ownerId)
+            repo.setSlotContent(ownerId, live)
+            liveOwner = ownerId
             Log.e(TAG, "Captured live save of $key into slot $ownerId")
         }
 
         val target = repo.slot(targetId) ?: error("Slot no longer exists")
         if (target.contentHash != live) {
-            saveSets.restore(entries, key, target.id)
+            try {
+                restoreVerified(entries, key, target.id)
+            } catch (e: Exception) {
+                // Put the previous save back; otherwise the half-written files would be captured
+                // into the active slot at the next launch, replacing its good copy.
+                liveOwner?.let { owner -> runCatching { saveSets.restore(entries, key, owner) } }
+                throw e
+            }
             Log.e(TAG, "Restored slot ${target.id} (${target.slotName}) of $key")
         }
         repo.setActiveSlot(key, target.id)
+    }
+
+    /**
+     * Capture, checking the copy matches the live save as it was just before (the slot is only
+     * replaced if it does). A mismatch means something wrote to the save meanwhile (an emulator
+     * still running); try once more, then give up.
+     */
+    private fun captureVerified(entries: List<LiveEntry>, key: String, slotId: Long): String? {
+        repeat(ATTEMPTS) { attempt ->
+            val before = saveSets.hashLive(entries)
+            try {
+                return saveSets.capture(entries, key, slotId, accept = { it == before })
+            } catch (e: CaptureMismatchException) {
+                Log.e(TAG, "Capture of $key into slot $slotId didn't match the live save (attempt ${attempt + 1})")
+            }
+        }
+        throw IllegalStateException("The save files kept changing while being backed up. " +
+            "Is ${profile?.sourceLabel ?: "the emulator"} still running? Quit it and try again.")
+    }
+
+    /** Restore, then check the live save now hashes the same as the slot's stored copy. */
+    private fun restoreVerified(entries: List<LiveEntry>, key: String, slotId: Long) {
+        val expected = saveSets.hashStored(entries, key, slotId)
+        repeat(ATTEMPTS) { attempt ->
+            saveSets.restore(entries, key, slotId)
+            if (saveSets.hashLive(entries) == expected) return
+            Log.e(TAG, "Restore of slot $slotId of $key didn't verify (attempt ${attempt + 1})")
+        }
+        throw IllegalStateException("Couldn't write the slot's save files correctly, so the game " +
+            "wasn't started. Is ${profile?.sourceLabel ?: "the emulator"} still running? Quit it and try again.")
     }
 
     fun createSlot(name: String) {
@@ -185,5 +266,6 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "SaveSlots"
+        const val ATTEMPTS = 2
     }
 }

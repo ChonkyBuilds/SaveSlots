@@ -3,6 +3,7 @@ package com.saveslots.domain
 import com.saveslots.data.db.ProfileEntity
 import com.saveslots.data.model.EmulatorDefinition
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 
 /**
@@ -51,16 +52,33 @@ class SaveSetManager(private val filesDir: File) {
     fun hashLive(entries: List<LiveEntry>): String? =
         hash(entries.associate { it.index to it.liveFiles() })
 
-    /** Copy the live save set into the slot. Returns the stored hash (null = nothing to store). */
-    fun capture(entries: List<LiveEntry>, gameKey: String, slotId: Long): String? {
+    /** Hash of the slot's stored copy, limited to [entries] (what a restore would write). */
+    fun hashStored(entries: List<LiveEntry>, gameKey: String, slotId: Long): String? {
+        val dir = slotDir(gameKey, slotId)
+        return hash(entries.associate { it.index to filesUnder(File(dir, "${it.index}")) })
+    }
+
+    /**
+     * Copy the live save set into the slot. Returns the stored hash (null = nothing to store).
+     * If [accept] rejects the copy's hash, the slot keeps its previous contents and this throws
+     * [CaptureMismatchException].
+     */
+    fun capture(
+        entries: List<LiveEntry>, gameKey: String, slotId: Long,
+        accept: (String?) -> Boolean = { true }
+    ): String? {
         val dest = slotDir(gameKey, slotId)
         val tmp = File(dest.path + ".tmp").apply { deleteRecursively() }
         val stored = entries.associate { entry ->
             entry.index to entry.liveFiles().mapValues { (rel, src) ->
-                src.copyTo(File(tmp, "${entry.index}/$rel"), overwrite = true)
+                copyDurably(src, File(tmp, "${entry.index}/$rel"))
             }
         }
         val storedHash = hash(stored)   // before the rename: `stored` points into tmp
+        if (!accept(storedHash)) {
+            tmp.deleteRecursively()
+            throw CaptureMismatchException()
+        }
         // Swap in the complete copy only once it is fully written.
         dest.deleteRecursively()
         if (tmp.exists() && !tmp.renameTo(dest)) error("Could not store save in $dest")
@@ -80,7 +98,7 @@ class SaveSetManager(private val filesDir: File) {
             val stored = File(src, "${entry.index}")
             if (!stored.exists()) continue
             val target = if (entry.isDir) entry.file else entry.file.parentFile ?: continue
-            filesUnder(stored).forEach { (rel, f) -> f.copyTo(File(target, rel), overwrite = true) }
+            filesUnder(stored).forEach { (rel, f) -> copyDurably(f, File(target, rel)) }
         }
     }
 
@@ -100,6 +118,24 @@ class SaveSetManager(private val filesDir: File) {
         }
         return md.digest().joinToString("") { "%02x".format(it) }
     }
+}
+
+class CaptureMismatchException : Exception("The copied save doesn't match the live save")
+
+/**
+ * Copy and fsync, so the bytes are on storage, not just in the kernel's page cache, before the
+ * emulator starts (≈ QSaveFile::commit()). Without it a crash or power loss right after the swap
+ * could leave a truncated save.
+ */
+private fun copyDurably(src: File, dst: File): File {
+    dst.parentFile?.mkdirs()
+    src.inputStream().use { input ->
+        FileOutputStream(dst).use { out ->
+            input.copyTo(out, 64 * 1024)
+            out.fd.sync()
+        }
+    }
+    return dst
 }
 
 private fun filesUnder(dir: File): Map<String, File> =
