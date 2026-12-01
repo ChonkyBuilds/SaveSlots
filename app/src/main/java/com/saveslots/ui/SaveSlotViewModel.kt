@@ -17,6 +17,7 @@ import com.saveslots.data.model.SortKey
 import com.saveslots.domain.CaptureMismatchException
 import com.saveslots.domain.LiveEntry
 import com.saveslots.domain.RomIdentity
+import com.saveslots.domain.saveinfo.GameId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -61,7 +62,9 @@ data class SaveSlotUi(
     val isActive: Boolean,
     val hasSave: Boolean,            // false for new/empty slots
     val createdAtMs: Long,
-    val savedAtMs: Long              // meaningful only if hasSave
+    val savedAtMs: Long,             // meaningful only if hasSave
+    val hash: String? = null,        // content hash: the save info cache key
+    val info: String? = null         // e.g. "RED · 12:34 · 45 caught / 120 seen · 5/8 badges"; "" = none
 )
 
 sealed class SaveSlotEvent {
@@ -104,6 +107,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             }
             val r = RomIdentity(File(request.romPath), p.system)
             profile = p; definition = def; rom = r
+            game = withContext(Dispatchers.IO) { container.saveInfo.identify(r.romFile, p.system) { r.titleId } }
 
             val gameInfo = runCatching { container.metadataReader.getGameInfo(request.romPath, p.system) }.getOrNull()
             _state.update { it.copy(gameInfo = gameInfo, emulatorName = p.sourceLabel) }
@@ -115,6 +119,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
                 sort to sorted(slots.map { it.toUi(isActive = it.id == game?.activeSlotId) }, sort)
             }.onEach { (sort, slotUis) ->
                 _state.update { it.copy(isLoading = false, slots = slotUis, sort = sort) }
+                loadInfo(slotUis)
             }.launchIn(viewModelScope)
 
             if (synced) backUpOnOpen()
@@ -510,8 +515,38 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         isActive = isActive,
         hasSave = contentHash != null,
         createdAtMs = createdAt,
-        savedAtMs = lastModifiedAt
+        savedAtMs = lastModifiedAt,
+        hash = contentHash,
+        info = contentHash?.let { infoByHash[it] }
     )
+
+    // ---- save info (player, play time, Pokédex, badges) ---------------------------------------
+
+    /** The game as its ROM header identifies it; set once in init. */
+    private var game: GameId? = null
+
+    /** Summary line per slot content hash ("" = nothing readable), so unchanged slots aren't re-read. */
+    private val infoByHash = java.util.concurrent.ConcurrentHashMap<String, String>()   // written off the main thread
+
+    /** Read the save info of slots not seen yet (by content), then show it. */
+    private fun loadInfo(slots: List<SaveSlotUi>) {
+        val g = game ?: return
+        val key = rom?.gameKey ?: return
+        val missing = slots.filter { it.hash != null && !infoByHash.containsKey(it.hash) }
+        if (missing.isEmpty()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                for (slot in missing) {
+                    // Under the slot lock: a capture swaps the slot's folder.
+                    val text = runCatching {
+                        syncLock.withLock { container.saveInfo.read(g, repo.saveDir(key, slot.id)) }
+                    }.getOrNull()?.summary().orEmpty()
+                    infoByHash[slot.hash!!] = text
+                }
+            }
+            _state.update { s -> s.copy(slots = s.slots.map { it.copy(info = it.hash?.let(infoByHash::get)) }) }
+        }
+    }
 
     private companion object {
         const val TAG = "SaveSlots"

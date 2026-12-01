@@ -53,6 +53,7 @@ app/src/main/
 │   │   ├── SaveSetManager.kt        # Resolve / hash / capture / restore a save set
 │   │   ├── SaveLocationGuesser.kt   # Default save folder per layout + best guess (RetroArch cfg, existing saves)
 │   │   ├── EsDeMetadataReader.kt    # gamelist.xml name + cover art
+│   │   ├── saveinfo/                # Per-slot "player · play time · dex · badges" (reader plugins)
 │   │   └── EmulatorLauncher.kt      # Relays ES-DE's intent to the real emulator
 │   └── ui/
 │       ├── Navigation.kt            # ES-DE launch → slots; app icon → setup
@@ -89,6 +90,16 @@ app/src/main/
   entries. A slot without `.entries` (older) holds the entry folders it has; a never-saved slot
   holds everything (empty → fresh start). Entry keys: definition index ("0", "1", …, hashed
   exactly as before) or `c` + SHA-1 of the added path.
+- **Save info** (`domain/saveinfo`): the slot list shows what a slot's save says (player, play
+  time, caught/seen, badges, champion). Plugin-style: a `SaveInfoReader` says which games it
+  accepts (from the ROM header: GB title, GBA/NDS game code, 3DS title ID — randomizers and most
+  hacks keep it) and reads a slot's stored files; readers are registered in `SaveInfoReaders.ALL`.
+  Pokémon Gen 1–7 are built in (offsets/checksums per PKHeX's documentation of the formats; code
+  is our own). Each reader verifies the save's own checksums, and every field is sanity-checked
+  and left out if implausible; a never-played save (no name, 0:00) shows nothing. Read off the
+  main thread under `SlotStore.lock`, cached by content hash. Test against real saves without
+  touching slots: `SaveInfoSamplesTest` (JVM) reads a folder of copied saves + 512-byte ROM
+  headers given in `SAVEINFO_SAMPLES` (see the test's comment); skipped when unset.
 - **Save definition** (XML): where an emulator family keeps saves. A save is always a **set of files
   and folders** relative to a base folder — no per-emulator code. Variables: `{romName}`, `{romFile}`,
   `{romDir}`, `{system}`, `{titleId}`, `{titleIdLow}`, `{extdataId}` (3DS: from the NCSD/NCCH header at

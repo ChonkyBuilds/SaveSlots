@@ -497,6 +497,11 @@ private fun SlotRow(slot: SaveSlotUi, isSelected: Boolean, onClick: () -> Unit) 
                 }
             }
         }
+        // What the save itself says (player, play time, Pokédex, badges), when a reader knows the game.
+        slot.info?.takeIf { it.isNotEmpty() }?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = AccentCyan, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+        }
         for (line in listOf(
             "Saved: ${if (slot.hasSave) slot.lastModifiedAt else "— (empty)"}",
             "Created: ${slot.createdAt}"

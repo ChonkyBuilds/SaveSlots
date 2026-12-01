@@ -13,6 +13,7 @@ import com.saveslots.domain.EsDeConfigWriter
 import com.saveslots.domain.EsDeMetadataReader
 import com.saveslots.domain.SaveLocationGuesser
 import com.saveslots.domain.SaveSetManager
+import com.saveslots.domain.saveinfo.SaveInfoService
 
 class SaveSlotsApp : Application() {
 
@@ -32,6 +33,7 @@ class SaveSlotsApp : Application() {
     val metadataReader by lazy { EsDeMetadataReader(prefs) }
     val saveSets by lazy { SaveSetManager() }
     val locationGuesser by lazy { SaveLocationGuesser(saveSets) }
+    val saveInfo by lazy { SaveInfoService() }
     val emulatorLauncher by lazy { EmulatorLauncher() }
 
     /** Parsed lazily: reading ES-DE's APK takes a moment and fails if ES-DE isn't installed. */
