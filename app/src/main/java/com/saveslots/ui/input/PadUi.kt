@@ -158,12 +158,15 @@ private fun alignColumn(from: List<Key>, col: Int, to: List<Key>): Int {
 /**
  * Text entry that works with a controller, since system keyboards often don't: D-pad picks a key,
  * A types it, X deletes, Y adds a space, Start confirms, B cancels. Touch works too.
+ * [validate] returns an error message for an unacceptable (trimmed) name, shown under the field;
+ * confirming is blocked while there is one.
  */
 @Composable
 fun PadTextInput(
     title: String,
     initial: String,
     maxLength: Int = 32,
+    validate: (String) -> String? = { null },
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -172,7 +175,9 @@ fun PadTextInput(
     var row by remember { mutableIntStateOf(1) }
     var col by remember { mutableIntStateOf(0) }
 
-    fun done() { if (text.isNotBlank()) onConfirm(text.trim()) }
+    val error = validate(text.trim())
+    val canConfirm = text.isNotBlank() && error == null
+    fun done() { if (canConfirm) onConfirm(text.trim()) }
     fun press(key: Key) {
         when (key) {
             is Key.Char -> if (text.length < maxLength) {
@@ -213,6 +218,10 @@ fun PadTextInput(
                 .border(1.dp, AccentCyan, RoundedCornerShape(8.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         )
+        if (error != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(error, color = DangerRed, style = MaterialTheme.typography.bodyMedium)
+        }
         Spacer(Modifier.height(12.dp))
         KEY_ROWS.forEachIndexed { r, keys ->
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -232,7 +241,7 @@ fun PadTextInput(
                             .background(
                                 when {
                                     selected -> AccentCyan
-                                    key == Key.Done -> AccentCyan.copy(alpha = 0.35f)
+                                    key == Key.Done -> AccentCyan.copy(alpha = if (canConfirm) 0.35f else 0.1f)
                                     else -> SlotBlueDark
                                 },
                                 RoundedCornerShape(6.dp)
@@ -240,7 +249,15 @@ fun PadTextInput(
                             .clickable { row = r; col = c; press(key) },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(label, color = if (selected) DeepNavy else TextPrimary, textAlign = TextAlign.Center)
+                        Text(
+                            label,
+                            color = when {
+                                selected -> DeepNavy
+                                key == Key.Done && !canConfirm -> TextSecondary
+                                else -> TextPrimary
+                            },
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }

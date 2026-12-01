@@ -75,6 +75,15 @@ fun SaveSlotScreen(
         if (listState.layoutInfo.visibleItemsInfo.none { it.index == sel }) listState.animateScrollToItem(sel)
     }
 
+    // Names are display labels only (files are stored by slot id), but duplicates make it easy to
+    // load or delete the wrong slot. Compared trimmed and case-insensitively; [except] is the slot
+    // being renamed, so changing only its case is allowed.
+    fun clash(name: String, except: SaveSlotUi? = null) =
+        state.slots.firstOrNull { it.id != except?.id && it.name.trim().equals(name.trim(), ignoreCase = true) }
+    fun nameTaken(name: String) = clash(name) != null
+    fun duplicateError(name: String, except: SaveSlotUi? = null) =
+        clash(name, except)?.let { "A slot named \"${it.name}\" already exists" }
+
     fun primaryAction(slot: SaveSlotUi?) {
         if (slot == null) showNewSlotDialog = true else onRequestLoad(slot)
     }
@@ -220,7 +229,9 @@ fun SaveSlotScreen(
         if (showNewSlotDialog) {
             PadTextInput(
                 title = "New Save Slot",
-                initial = "Slot ${state.slots.size + 1}",
+                initial = generateSequence(state.slots.size + 1) { it + 1 }
+                    .map { "Slot $it" }.first { !nameTaken(it) },
+                validate = { duplicateError(it) },
                 onConfirm = { name -> onCreateSlot(name); showNewSlotDialog = false },
                 onDismiss = { showNewSlotDialog = false }
             )
@@ -231,6 +242,7 @@ fun SaveSlotScreen(
             PadTextInput(
                 title = "Rename Slot",
                 initial = slot.name,
+                validate = { duplicateError(it, except = slot) },
                 onConfirm = { name -> onRenameSlot(slot, name); slotToRename = null },
                 onDismiss = { slotToRename = null }
             )
