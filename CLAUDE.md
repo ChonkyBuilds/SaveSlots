@@ -133,7 +133,8 @@ system back, so overlays close via `BackHandler`. A key not consumed pre-IME arr
 `Activity.dispatchKeyEvent`; the dispatcher ignores that second delivery, matching events by content
 (key, action, times), never by object identity: Android recycles `KeyEvent` objects.
 Two styles:
-- **Slot picker:** explicit `PadHandler` (▲▼ select, L/R ±5 rows, A load/new, Y rename, X delete,
+- **Slot picker:** explicit `PadHandler` (▲▼ select, L/R ±5 rows, A load/new, Y rename, X delete (X again
+  confirms, any other button cancels),
   Start settings); shared Load/Rename/Delete buttons act on the selected row. The most recently
   registered handler (topmost overlay) takes all input. Handlers must read state live (e.g. the
   `selected` state var), not values captured at the last recomposition: several presses can arrive

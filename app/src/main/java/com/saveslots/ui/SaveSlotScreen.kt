@@ -253,6 +253,8 @@ fun SaveSlotScreen(
                 text = "Delete \"${slot.name}\"? This cannot be undone.",
                 confirmLabel = "Delete",
                 confirmColor = DangerRed,
+                confirmButton = PadButton.X,
+                otherInputCancels = true,
                 onConfirm = {
                     // Deleting the last slot: select the one above, not the "New slot" row.
                     val i = state.slots.indexOf(slot)

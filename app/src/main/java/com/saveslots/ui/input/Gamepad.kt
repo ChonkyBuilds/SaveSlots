@@ -8,7 +8,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 
 /** Logical buttons, named by the label the user presses (A = confirm, B = back), not by keycode. */
-enum class PadButton { A, B, X, Y, Up, Down, Left, Right, L, R, Start, Select }
+enum class PadButton {
+    A, B, X, Y, Up, Down, Left, Right, L, R, Start, Select,
+    /** Any other gamepad button (L2/R2, stick clicks, …): delivered to handlers only, e.g. to cancel. */
+    Other
+}
 
 /**
  * Which keycode the user's A/B/X/Y buttons send. Defaults are Android's standard gamepad codes;
@@ -118,7 +122,8 @@ class GamepadDispatcher(private val onBack: () -> Unit) {
             return true
         }
 
-        val button = mapping.resolve(code) ?: return false
+        val button = mapping.resolve(code)
+            ?: if (KeyEvent.isGamepadButton(code)) PadButton.Other else return false
         if (KeyEvent.isGamepadButton(code) || event.isFromSource(InputDevice.SOURCE_GAMEPAD)) padActive = true
         val isDirection = button in DIRECTIONS
         var press = down && (event.repeatCount == 0 || isDirection)   // holding a direction repeats

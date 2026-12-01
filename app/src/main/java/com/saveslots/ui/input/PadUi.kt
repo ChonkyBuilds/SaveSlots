@@ -96,7 +96,10 @@ fun PadOverlay(
     }
 }
 
-/** Confirm/cancel dialog: A confirms, B cancels. */
+/**
+ * Confirm/cancel dialog: [confirmButton] confirms, B cancels. With [otherInputCancels], every other
+ * button cancels too (for destructive actions, so a stray press can't confirm).
+ */
 @Composable
 fun PadConfirmDialog(
     title: String,
@@ -104,10 +107,17 @@ fun PadConfirmDialog(
     confirmLabel: String,
     confirmColor: Color = AccentCyan,
     dismissLabel: String? = "Cancel",
+    confirmButton: PadButton = PadButton.A,
+    otherInputCancels: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    PadOverlay(onDismiss = onDismiss, onButton = { if (it == PadButton.A) onConfirm() }) {
+    PadOverlay(onDismiss = onDismiss, onButton = {
+        when {
+            it == confirmButton -> onConfirm()
+            otherInputCancels -> onDismiss()
+        }
+    }) {
         Text(title, color = TextPrimary, style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(12.dp))
         Text(text, color = TextSecondary)
@@ -117,7 +127,7 @@ fun PadConfirmDialog(
                 PadTextButton("B", dismissLabel, TextSecondary, onDismiss)
                 Spacer(Modifier.width(8.dp))
             }
-            PadTextButton("A", confirmLabel, confirmColor, onConfirm)
+            PadTextButton(confirmButton.name, confirmLabel, confirmColor, onConfirm)
         }
     }
 }
