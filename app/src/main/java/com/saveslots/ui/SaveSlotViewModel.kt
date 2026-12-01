@@ -7,8 +7,10 @@ import androidx.lifecycle.viewModelScope
 import com.saveslots.SaveSlotsApp
 import com.saveslots.data.db.ProfileEntity
 import com.saveslots.data.db.SaveSlotEntity
+import com.saveslots.data.model.CustomEntry
 import com.saveslots.data.model.EmulatorDefinition
 import com.saveslots.data.model.GameInfo
+import com.saveslots.data.model.GameTracking
 import com.saveslots.data.model.LaunchRequest
 import com.saveslots.data.model.SlotSort
 import com.saveslots.data.model.SortKey
@@ -34,7 +36,21 @@ data class SaveSlotUiState(
     val pendingSlot: SaveSlotUi? = null,   // slot awaiting load confirmation
     val error: String? = null,
     val emulatorRunning: Boolean = false,  // load refused: the emulator still has a game open
-    val isSwapping: Boolean = false        // true while capture/restore is in progress
+    val isSwapping: Boolean = false,       // true while capture/restore is in progress
+    val tracked: List<TrackedItemUi> = emptyList(),   // the game menu's list (see refreshTracked)
+    val trackingNote: String? = null       // result of the last game-menu change (added, refused, …)
+)
+
+/** One file / folder in the game menu: what SaveSlots puts in this game's slots. */
+data class TrackedItemUi(
+    val key: String,
+    val name: String,                      // file name or pattern, or folder name
+    val folder: String,                    // where it is
+    val label: String?,                    // the definition's name for it, e.g. "Save states"
+    val status: String,                    // what's there now, e.g. "1 file · 64 KB"
+    val isDir: Boolean,
+    val tracked: Boolean,
+    val custom: Boolean                    // added by the user (removable) vs the emulator's
 )
 
 data class SaveSlotUi(
@@ -120,7 +136,8 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 syncLock.withLock {
                     repo.migrateFrom(File(getApplication<Application>().filesDir, "games"))
-                    repo.sync(r.gameKey) { saveDir -> saveSets.hashStored(saveSets.resolve(p, def, r), saveDir) }
+                    val entries = saveSets.resolve(p, def, r, repo.tracking(r.gameKey))
+                    repo.sync(r.gameKey) { saveDir -> saveSets.hashStored(entries, saveDir) }
                 }
             }
         }.onFailure { e ->
@@ -139,7 +156,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         if (emulatorRunning()) return
         runCatching {
             withContext(Dispatchers.IO) {
-                syncLock.withLock { captureIfChanged(saveSets.resolve(profile!!, definition!!, rom!!)) }
+                syncLock.withLock { captureIfChanged(entries()) }
             }
         }.onFailure { e ->
             Log.e(TAG, "Backup on open failed", e)
@@ -279,9 +296,8 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
      * Both steps are verified by hash and throw (so nothing is launched) if the copy doesn't match.
      */
     private suspend fun syncAndSwap(targetId: Long) {
-        val (p, def, r) = Triple(profile!!, definition!!, rom!!)
-        val key = r.gameKey
-        val entries = saveSets.resolve(p, def, r)
+        val key = rom!!.gameKey
+        val entries = entries()
         val (liveOwner, live) = captureIfChanged(entries)
 
         val target = repo.slot(targetId) ?: error("Slot no longer exists")
@@ -318,13 +334,17 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             "Is ${profile?.sourceLabel ?: "the emulator"} still running? Quit it and try again.")
     }
 
-    /** Restore, then check the live save now hashes the same as the slot's stored copy. */
+    /**
+     * Restore, then check the live save now hashes the same as the slot's stored copy. Only the
+     * entries the slot holds are written and checked; the others are left alone.
+     */
     private suspend fun restoreVerified(entries: List<LiveEntry>, key: String, slotId: Long) {
         val stored = repo.saveDir(key, slotId)
-        val expected = saveSets.hashStored(entries, stored)
+        val held = saveSets.held(entries, stored)
+        val expected = saveSets.hashStored(held, stored)
         repeat(ATTEMPTS) { attempt ->
             saveSets.restore(entries, stored)
-            if (saveSets.hashLive(entries) == expected) return
+            if (saveSets.hashLive(held) == expected) return
             Log.e(TAG, "Restore of slot $slotId of $key didn't verify (attempt ${attempt + 1})")
         }
         throw IllegalStateException("Couldn't write the slot's save files correctly, so the game " +
@@ -358,6 +378,107 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearError() = _state.update { it.copy(error = null) }
+
+    // ---- game menu: what this game's slots track -----------------------------------------------
+
+    /** The entries loads and saves work on: the emulator's, adjusted by this game's tracking. */
+    private suspend fun entries(): List<LiveEntry> =
+        saveSets.resolve(profile!!, definition!!, rom!!, repo.tracking(rom!!.gameKey))
+
+    /** Rebuild the game menu's list from the tracking settings and what's on disk now. */
+    fun refreshTracked() {
+        val (p, def, r) = Triple(profile ?: return, definition ?: return, rom ?: return)
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    saveSets.trackable(p, def, r, repo.tracking(r.gameKey)).map { t ->
+                        val e = t.entry
+                        TrackedItemUi(
+                            key = e.key, name = e.file.name, folder = e.file.parent.orEmpty(), label = t.label,
+                            status = describeLive(e), isDir = e.isDir, tracked = t.tracked, custom = t.custom != null
+                        )
+                    }
+                }
+            }.onSuccess { list -> _state.update { it.copy(tracked = list) } }
+                .onFailure { e -> _state.update { it.copy(tracked = emptyList(), trackingNote = e.message ?: e.toString()) } }
+        }
+    }
+
+    private fun describeLive(e: LiveEntry): String {
+        val files = e.liveFiles()
+        if (files.isEmpty()) return when {
+            e.isDir -> "Empty or not there yet"
+            '*' in e.file.name -> "No matching files yet"
+            else -> "Not there yet"
+        }
+        val bytes = files.values.sumOf { it.length() }
+        val size = when {
+            bytes >= 1 shl 20 -> "%.1f MB".format(bytes / 1048576.0)
+            bytes >= 1024 -> "${bytes / 1024} KB"
+            else -> "$bytes bytes"
+        }
+        return "${files.size} file${if (files.size == 1) "" else "s"} · $size"
+    }
+
+    fun showTrackingNote(text: String?) = _state.update { it.copy(trackingNote = text) }
+
+    /** The game menu opens: fresh list, no leftover message. */
+    fun openGameMenu() { showTrackingNote(null); refreshTracked() }
+
+    /** Switch one of the emulator's entries on or off for this game. */
+    fun setTracked(key: String, on: Boolean) {
+        val (p, def) = (profile ?: return) to (definition ?: return)
+        val index = key.toIntOrNull() ?: return
+        val entry = def.layout(p.layoutId)?.entries?.getOrNull(index) ?: return
+        val default = entry.optionalLabel == null || index in p.enabledOptionalSet
+        val k = GameTracking.overrideKey(def.id, index)
+        changeTracking(null) { t -> t.copy(overrides = if (on == default) t.overrides - k else t.overrides + (k to on)) }
+    }
+
+    fun removeCustom(key: String) =
+        changeTracking("Stopped tracking it. Slots keep the copies they already have.") { t ->
+            t.copy(custom = t.custom.filterNot { it.key == key })
+        }
+
+    /** Track a file or folder picked by the user, unless it would clash with something. */
+    fun addCustom(path: String, isDir: Boolean) {
+        val (p, def, r) = Triple(profile ?: return, definition ?: return, rom ?: return)
+        viewModelScope.launch {
+            val problem = withContext(Dispatchers.IO) {
+                val f = File(path).normalize()
+                val tracking = repo.tracking(r.gameKey)
+                val others = runCatching { saveSets.trackable(p, def, r, tracking) }.getOrDefault(emptyList())
+                val root = repo.root().normalize().path
+                when {
+                    !f.exists() -> "$path doesn't exist."
+                    f.isDirectory != isDir -> "$path isn't a ${if (isDir) "folder" else "file"}."
+                    overlaps(f.path, root) -> "That's inside SaveSlots' own slot folder."
+                    else -> others.firstOrNull { overlaps(f.path, it.entry.file.path) || matchesPattern(f, it.entry) }
+                        ?.let { "It overlaps ${it.entry.file.path}, which this game already has." }
+                }
+            }
+            if (problem != null) _state.update { it.copy(trackingNote = problem) }
+            else changeTracking("Now tracking $path. It's saved into the slot you're using the next time it's backed up.") { t ->
+                t.copy(custom = t.custom + CustomEntry(File(path).normalize().path, isDir))
+            }
+        }
+    }
+
+    private fun overlaps(a: String, b: String) = a == b || a.startsWith("$b/") || b.startsWith("$a/")
+
+    /** [f] is one of the files a definition pattern (`Game_*.dss`) stands for. */
+    private fun matchesPattern(f: File, e: LiveEntry) =
+        !e.isDir && '*' in e.file.name && f.parent == e.file.parent &&
+            e.file.name.split('*').joinToString(".*") { Regex.escape(it) }.toRegex().matches(f.name)
+
+    private fun changeTracking(note: String?, change: (GameTracking) -> GameTracking) {
+        val key = rom?.gameKey ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { syncLock.withLock { repo.setTracking(key, change(repo.tracking(key))) } }
+            _state.update { it.copy(trackingNote = note) }
+            refreshTracked()
+        }
+    }
 
     fun setSort(sort: SlotSort) {
         viewModelScope.launch { container.prefs.setSlotSort(sort) }

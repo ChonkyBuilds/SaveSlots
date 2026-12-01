@@ -5,8 +5,6 @@ package com.saveslots.ui
 import com.saveslots.SaveSlotsApp
 import com.saveslots.domain.EmulatorLauncher
 import androidx.compose.ui.platform.LocalContext
-import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -639,13 +637,4 @@ private fun Banner(text: String) {
         text, color = TextPrimary,
         modifier = Modifier.fillMaxWidth().background(DangerRed.copy(alpha = 0.3f), RoundedCornerShape(8.dp)).padding(12.dp)
     )
-}
-
-/** content://…/tree/primary%3ADraStic%2Fbackup → /storage/emulated/0/DraStic/backup */
-private fun treeUriToPath(uri: Uri): String? {
-    val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return null
-    val volume = docId.substringBefore(':')
-    val rel = docId.substringAfter(':', "")
-    val root = if (volume == "primary") "/storage/emulated/0" else "/storage/$volume"
-    return if (rel.isEmpty()) root else "$root/$rel"
 }

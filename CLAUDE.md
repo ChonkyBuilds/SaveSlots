@@ -57,6 +57,8 @@ app/src/main/
 │   └── ui/
 │       ├── Navigation.kt            # ES-DE launch → slots; app icon → setup
 │       ├── SaveSlotScreen.kt / SaveSlotViewModel.kt   # Slot list + sync-and-swap logic
+│       ├── GameMenu.kt              # Start in the picker: per-game tracked files/folders, link to setup
+│       ├── Paths.kt                 # Picker content:// URI → /storage path
 │       ├── SetupScreen.kt / SetupViewModel.kt         # Folders, emulator profiles, write config
 │       ├── input/Gamepad.kt         # Controller: keycode → PadButton mapping, dispatcher, PadHandler
 │       ├── input/PadUi.kt           # Button hints, in-window dialogs, on-screen keyboard, focusRing
@@ -78,6 +80,15 @@ app/src/main/
   save, else the first layout. Setup shows only the folder; its Change menu lists each layout with
   a path preview (the guess marked "Detected") plus Browse. A browsed folder on a per-ROM layout
   switches to the first layout that has a single folder.
+- **Per-game tracking** (game menu, Start in the picker; `game_tracking` table, device-local, JSON
+  `GameTracking`): definition entries switched on/off for this game (overriding the profile's
+  optional-entry defaults) plus files/folders the user added by absolute path. Shows each entry's
+  live status. Added items may not overlap another entry (incl. pattern matches) or the slot
+  folder. **Untracked items are left alone**: each slot's `save/.entries` lists the entry keys it
+  holds; a load writes only held entries; a save keeps the slot's copy of held-but-untracked
+  entries. A slot without `.entries` (older) holds the entry folders it has; a never-saved slot
+  holds everything (empty → fresh start). Entry keys: definition index ("0", "1", …, hashed
+  exactly as before) or `c` + SHA-1 of the added path.
 - **Save definition** (XML): where an emulator family keeps saves. A save is always a **set of files
   and folders** relative to a base folder — no per-emulator code. Variables: `{romName}`, `{romFile}`,
   `{romDir}`, `{system}`, `{titleId}`, `{titleIdLow}`, `{extdataId}` (3DS: from the NCSD/NCCH header at
@@ -118,7 +129,8 @@ survive uninstalling and can be backed up or synced:
 ```
 {root}/.nomedia
 {root}/{system}/{romFile}/{slotId}/slot.json             id, name, createdAt, savedAt, hash
-{root}/{system}/{romFile}/{slotId}/save/{entryIndex}/... (entryIndex = position in the layout)
+{root}/{system}/{romFile}/{slotId}/save/{entryKey}/...   (position in the layout, or c… for an added item)
+{root}/{system}/{romFile}/{slotId}/save/.entries         entry keys the slot holds
 ```
 The folder is the source of truth; the DB is an index `SlotStore.sync` rebuilds per game when its
 picker opens: slot folders → rows (one without slot.json is adopted), rows without a folder are
@@ -142,8 +154,8 @@ makes a slot with identical content active, else stores a "Recovered" slot, so n
 overwritten. An open picker re-syncs when the folder changes.
 
 ### Database
-Room, version 3. Write a real `Migration` for schema changes (`AppDatabase.MIGRATION_2_3` adds
-`games.activeHash`): `fallbackToDestructiveMigration()` is still set for missing ones, but it wipes
+Room, version 4. Write a real `Migration` for schema changes (`MIGRATION_2_3` adds
+`games.activeHash`, `MIGRATION_3_4` adds `game_tracking`): `fallbackToDestructiveMigration()` is still set for missing ones, but it wipes
 profiles and each device's active slots (slots themselves are rebuilt from the slot folder).
 `games(gameKey, activeSlotId, activeHash)`, `save_slots(id, gameKey, slotName, createdAt, lastModifiedAt, contentHash)`,
 `profiles(...)` — see `SaveSlotEntity.kt`.
@@ -195,7 +207,7 @@ Two styles:
 - **Slot picker:** explicit `PadHandler` (▲▼ select, L/R ±5 rows, A load/new, Y rename, X delete (X again
   confirms, any other button cancels),
   Select sort order (name / created / last saved, either direction; default last saved, newest
-  first; stored in DataStore for all games), Start settings); selection follows slots by id because
+  first; stored in DataStore for all games), Start game menu (tracking; its last row opens setup)); selection follows slots by id because
   renames and sort changes reorder the list; shared Load/Rename/Delete buttons act on the selected row. The most recently
   registered handler (topmost overlay) takes all input. Handlers must read state live (e.g. the
   `selected` state var), not values captured at the last recomposition: several presses can arrive

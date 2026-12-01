@@ -42,6 +42,18 @@ interface SaveSlotDao {
 
     @Upsert
     suspend fun upsertGame(game: GameEntity)
+
+    @Query("SELECT * FROM game_tracking WHERE gameKey = :gameKey")
+    fun trackingFlow(gameKey: String): Flow<GameTrackingEntity?>
+
+    @Query("SELECT * FROM game_tracking WHERE gameKey = :gameKey")
+    suspend fun tracking(gameKey: String): GameTrackingEntity?
+
+    @Upsert
+    suspend fun upsertTracking(tracking: GameTrackingEntity)
+
+    @Query("DELETE FROM game_tracking WHERE gameKey = :gameKey")
+    suspend fun deleteTracking(gameKey: String)
 }
 
 @Dao

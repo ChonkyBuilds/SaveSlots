@@ -20,6 +20,17 @@ data class GameEntity(
     val activeHash: String? = null
 )
 
+/**
+ * What this device tracks for one game, beyond its emulator's save definition: per-entry on/off
+ * overrides and files / folders the user added ([com.saveslots.data.model.GameTracking] as JSON).
+ * Device-local, like profiles: the paths are this device's.
+ */
+@Entity(tableName = "game_tracking")
+data class GameTrackingEntity(
+    @PrimaryKey val gameKey: String,
+    val json: String
+)
+
 @Entity(tableName = "save_slots", indices = [Index("gameKey")])
 data class SaveSlotEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

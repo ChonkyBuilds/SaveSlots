@@ -2,8 +2,10 @@ package com.saveslots.data.repository
 
 import android.util.Log
 import com.saveslots.data.db.GameEntity
+import com.saveslots.data.db.GameTrackingEntity
 import com.saveslots.data.db.SaveSlotDao
 import com.saveslots.data.db.SaveSlotEntity
+import com.saveslots.data.model.GameTracking
 import com.saveslots.data.preferences.AppPreferences
 import com.saveslots.domain.copyTreeDurably
 import com.saveslots.domain.newestUnder
@@ -23,7 +25,7 @@ import java.security.SecureRandom
  *
  * ```
  * {root}/{system}/{romFile}/{slotId}/slot.json  name, createdAt, savedAt, hash
- * {root}/{system}/{romFile}/{slotId}/save/...   the save set, {entryIndex}/... (SaveSetManager)
+ * {root}/{system}/{romFile}/{slotId}/save/...   the save set, {entryKey}/... + .entries (SaveSetManager)
  * ```
  * - Slot ids are random ([newSlotId]), so devices sharing the folder never reuse one. Folders are
  *   named by id, so renaming a slot never moves files.
@@ -46,6 +48,13 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
     suspend fun slot(id: Long): SaveSlotEntity? = dao.slot(id)
     suspend fun slotsNow(gameKey: String): List<SaveSlotEntity> = dao.slotsForGameNow(gameKey)
     suspend fun game(gameKey: String): GameEntity? = dao.game(gameKey)
+
+    /** What this device tracks for [gameKey] beyond the emulator's defaults. Device-local: DB only. */
+    suspend fun tracking(gameKey: String): GameTracking = GameTracking.parse(dao.tracking(gameKey)?.json)
+
+    suspend fun setTracking(gameKey: String, t: GameTracking) =
+        if (t == GameTracking()) dao.deleteTracking(gameKey)
+        else dao.upsertTracking(GameTrackingEntity(gameKey, t.serialize()))
 
     private suspend fun gameDir(gameKey: String) = File(root(), gameKey)
     private suspend fun slotDir(gameKey: String, id: Long) = File(gameDir(gameKey), id.toString())

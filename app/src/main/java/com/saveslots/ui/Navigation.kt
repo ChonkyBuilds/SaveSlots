@@ -69,7 +69,14 @@ fun SaveSlotsNavHost(
                 onRenameSlot = slotsVm::renameSlot,
                 onDeleteSlot = slotsVm::deleteSlot,
                 onNavigateSettings = { navController.navigate(ROUTE_SETUP) },
-                onDismissError = slotsVm::clearError
+                onDismissError = slotsVm::clearError,
+                gameMenu = GameMenuActions(
+                    onOpen = slotsVm::openGameMenu,
+                    onToggle = { slotsVm.setTracked(it.key, !it.tracked) },
+                    onRemove = { slotsVm.removeCustom(it.key) },
+                    onAdd = slotsVm::addCustom,
+                    onNote = slotsVm::showTrackingNote
+                )
             )
         }
         composable(ROUTE_SETUP) {

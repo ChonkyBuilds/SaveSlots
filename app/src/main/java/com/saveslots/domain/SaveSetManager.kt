@@ -1,16 +1,19 @@
 package com.saveslots.domain
 
 import com.saveslots.data.db.ProfileEntity
+import com.saveslots.data.model.CustomEntry
 import com.saveslots.data.model.EmulatorDefinition
+import com.saveslots.data.model.GameTracking
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 
 /**
  * One resolved entry of a save set: a concrete folder, or a file pattern (`*` allowed in the
- * file name) in a concrete directory.
+ * file name) in a concrete directory. [key] names its folder in a slot: the definition entry's
+ * index ("0", "1", …) or a [CustomEntry.key] ("c…") for a file / folder the user added.
  */
-data class LiveEntry(val index: Int, val isDir: Boolean, val file: File) {
+data class LiveEntry(val key: String, val isDir: Boolean, val file: File) {
 
     /** Files currently present for this entry, keyed by path relative to the entry. */
     fun liveFiles(): Map<String, File> =
@@ -34,43 +37,87 @@ data class LiveEntry(val index: Int, val isDir: Boolean, val file: File) {
  * Slots are compared by a content hash rather than timestamps: copying resets mtimes and
  * handheld storage reports them unreliably.
  */
+/** A save-set entry as the game menu lists it, tracked or not. */
+data class TrackableEntry(
+    val entry: LiveEntry,
+    val tracked: Boolean,
+    val label: String?,            // the definition's label for an optional entry ("Save states")
+    val definitionIndex: Int?,     // null for a file / folder the user added
+    val custom: CustomEntry?
+)
+
 class SaveSetManager {
 
-    fun resolve(profile: ProfileEntity, definition: EmulatorDefinition, rom: RomIdentity): List<LiveEntry> {
+    /** The entries a load or save works on: those [tracking] (or the profile's defaults) switch on. */
+    fun resolve(
+        profile: ProfileEntity, definition: EmulatorDefinition, rom: RomIdentity,
+        tracking: GameTracking = GameTracking()
+    ): List<LiveEntry> = trackable(profile, definition, rom, tracking).filter { it.tracked }.map { it.entry }
+
+    /** Every entry the game could track: the definition's (on or off), then the user's own. */
+    fun trackable(
+        profile: ProfileEntity, definition: EmulatorDefinition, rom: RomIdentity, tracking: GameTracking
+    ): List<TrackableEntry> {
         val layout = definition.layout(profile.layoutId)
             ?: throw SaveResolveException("Save layout '${profile.layoutId}' no longer exists in ${definition.name}")
         val base = File(rom.expand(profile.baseDir))
-        return layout.entries.mapIndexedNotNull { i, entry ->
-            if (entry.optionalLabel != null && i !in profile.enabledOptionalSet) return@mapIndexedNotNull null
-            LiveEntry(i, entry.isDir, File(base, rom.expand(entry.path)).normalize())
+        val own = layout.entries.mapIndexed { i, entry ->
+            val default = entry.optionalLabel == null || i in profile.enabledOptionalSet
+            TrackableEntry(
+                LiveEntry("$i", entry.isDir, File(base, rom.expand(entry.path)).normalize()),
+                tracked = tracking.overrides[GameTracking.overrideKey(definition.id, i)] ?: default,
+                label = entry.optionalLabel, definitionIndex = i, custom = null
+            )
+        }
+        return own + tracking.custom.map { c ->
+            TrackableEntry(LiveEntry(c.key, c.isDir, File(c.path)), tracked = true, label = null,
+                definitionIndex = null, custom = c)
         }
     }
 
     /** Hash of the live save set, or null when no save exists yet. */
     fun hashLive(entries: List<LiveEntry>): String? =
-        hash(entries.associate { it.index to it.liveFiles() })
+        hash(entries.associate { it.key to it.liveFiles() })
 
     /** Newest modification time of the live save files; null if none (or unknown: 0). */
     fun liveModifiedAt(entries: List<LiveEntry>): Long? =
         entries.flatMap { it.liveFiles().values }.maxOfOrNull { it.lastModified() }?.takeIf { it > 0 }
 
-    /** Hash of the slot's stored copy, limited to [entries] (what a restore would write). */
+    /** Hash of the slot's stored copy of [entries] it holds (what a restore would write). */
     fun hashStored(entries: List<LiveEntry>, saveDir: File): String? =
-        hash(entries.associate { it.index to filesUnder(File(saveDir, "${it.index}")) })
+        hash(held(entries, saveDir).associate { it.key to filesUnder(File(saveDir, it.key)) })
+
+    /**
+     * The [entries] a slot's stored copy speaks for; a load leaves the others alone. A slot
+     * records them in [ENTRIES_FILE] when saved. A slot never saved (no save folder) holds
+     * everything, all empty: loading it starts the game fresh. A slot saved before the record
+     * existed holds the entries it has a folder for.
+     */
+    fun held(entries: List<LiveEntry>, saveDir: File): List<LiveEntry> {
+        if (!saveDir.exists()) return entries
+        val keys = heldKeys(saveDir)
+        return entries.filter { it.key in keys }
+    }
+
+    /** Recorded keys; for a slot saved before they were recorded, its entry folders. */
+    private fun heldKeys(saveDir: File): Set<String> =
+        File(saveDir, ENTRIES_FILE).takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.toSet()
+            ?: saveDir.listFiles { f -> f.isDirectory }.orEmpty().map { it.name }.toSet()
 
     /**
      * Copy the live save set into the slot. Returns the stored hash (null = nothing to store).
      * If [accept] rejects the copy's hash, the slot keeps its previous contents and this throws
-     * [CaptureMismatchException].
+     * [CaptureMismatchException]. What the slot holds for entries not in [entries] (untracked
+     * since) is kept as it is: untracked items are left alone.
      */
     fun capture(
         entries: List<LiveEntry>, dest: File,
         accept: (String?) -> Boolean = { true }
     ): String? {
-        val tmp = File(dest.path + ".tmp").apply { deleteRecursively() }
+        val tmp = File(dest.path + ".tmp").apply { deleteRecursively(); mkdirs() }
         val stored = entries.associate { entry ->
-            entry.index to entry.liveFiles().mapValues { (rel, src) ->
-                copyDurably(src, File(tmp, "${entry.index}/$rel"))
+            entry.key to entry.liveFiles().mapValues { (rel, src) ->
+                copyDurably(src, File(tmp, "${entry.key}/$rel"))
             }
         }
         val storedHash = hash(stored)   // before the rename: `stored` points into tmp
@@ -78,39 +125,59 @@ class SaveSetManager {
             tmp.deleteRecursively()
             throw CaptureMismatchException()
         }
+        val tracked = entries.map { it.key }.toSet()
+        val kept = mutableSetOf<String>()
+        if (dest.isDirectory) {
+            for (key in heldKeys(dest) - tracked) {
+                File(dest, key).takeIf { it.exists() }?.let { if (!it.renameTo(File(tmp, key))) error("Could not keep $it") }
+                kept += key
+            }
+        }
+        File(tmp, ENTRIES_FILE).writeText((tracked + kept).sorted().joinToString("\n"))
         // Swap in the complete copy only once it is fully written.
         dest.deleteRecursively()
-        if (tmp.exists() && !tmp.renameTo(dest)) error("Could not store save in $dest")
+        if (!tmp.renameTo(dest)) error("Could not store save in $dest")
         return storedHash
     }
 
     /**
-     * Replace the live save set with the slot's stored copy. An empty slot clears the live
-     * save so the game starts fresh — callers must capture the live save first.
+     * Replace the live save set with the slot's stored copy, for the entries the slot holds
+     * ([held]); others are left alone. An empty slot clears the live save so the game starts
+     * fresh — callers must capture the live save first.
      */
     fun restore(entries: List<LiveEntry>, src: File) {
-        for (entry in entries) {
+        for (entry in held(entries, src)) {
             if (entry.isDir) entry.file.deleteRecursively()
             else entry.liveFiles().values.forEach { it.delete() }
 
-            val stored = File(src, "${entry.index}")
+            val stored = File(src, entry.key)
             if (!stored.exists()) continue
             val target = if (entry.isDir) entry.file else entry.file.parentFile ?: continue
             filesUnder(stored).forEach { (rel, f) -> copyDurably(f, File(target, rel)) }
         }
     }
 
-    private fun hash(entries: Map<Int, Map<String, File>>): String? {
+    /**
+     * Definition entries ("0", "1", …) in numeric order, then the user's ("c…"). The digest input
+     * is unchanged from when keys were plain indices, so existing slots keep their hashes.
+     */
+    private fun hash(entries: Map<String, Map<String, File>>): String? {
         if (entries.values.all { it.isEmpty() }) return null
         val md = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(64 * 1024)
-        for ((index, files) in entries.toSortedMap()) {
+        val order = compareBy<String>({ it.toIntOrNull() ?: Int.MAX_VALUE }, { it })
+        for ((index, files) in entries.toSortedMap(order)) {
             for ((rel, f) in files.toSortedMap()) {
                 md.update("$index/$rel\u0000${f.length()}\u0000".toByteArray())
                 f.inputStream().use { s -> while (true) { val n = s.read(buf); if (n < 0) break; md.update(buf, 0, n) } }
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        /** In a slot's save folder: the entry keys it holds, one per line. */
+        const val ENTRIES_FILE = ".entries"
     }
 }
 

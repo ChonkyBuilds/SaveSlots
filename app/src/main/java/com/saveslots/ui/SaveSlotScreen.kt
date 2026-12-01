@@ -31,6 +31,15 @@ import com.saveslots.ui.theme.*
 /** Rows L / R jump at a time. */
 private const val PAGE_ROWS = 5
 
+/** What the game menu (Start) does; see [GameMenu]. */
+class GameMenuActions(
+    val onOpen: () -> Unit,
+    val onToggle: (TrackedItemUi) -> Unit,
+    val onRemove: (TrackedItemUi) -> Unit,
+    val onAdd: (path: String, isDir: Boolean) -> Unit,
+    val onNote: (String) -> Unit
+)
+
 /**
  * Cover art + shared Load / Rename / Delete buttons on the left, the slot list on the right.
  * The buttons act on the selected row; the last row ("New slot", index == slots.size) creates one.
@@ -48,9 +57,12 @@ fun SaveSlotScreen(
     onRenameSlot: (SaveSlotUi, String) -> Unit,
     onDeleteSlot: (SaveSlotUi) -> Unit,
     onNavigateSettings: () -> Unit,
-    onDismissError: () -> Unit
+    onDismissError: () -> Unit,
+    gameMenu: GameMenuActions
 ) {
     var showNewSlotDialog by remember { mutableStateOf(false) }
+    var showGameMenu by remember { mutableStateOf(false) }
+    fun openGameMenu() { gameMenu.onOpen(); showGameMenu = true }
     var slotToRename by remember { mutableStateOf<SaveSlotUi?>(null) }
     var slotToDelete by remember { mutableStateOf<SaveSlotUi?>(null) }
     var showSortDialog by remember { mutableStateOf(false) }
@@ -122,7 +134,7 @@ fun SaveSlotScreen(
             PadButton.A -> primaryAction(slot)
             PadButton.Y -> slot?.let { slotToRename = it }
             PadButton.X -> slot?.let { slotToDelete = it }
-            PadButton.Start -> onNavigateSettings()
+            PadButton.Start -> openGameMenu()
             PadButton.Select -> showSortDialog = true
             else -> {}
         }
@@ -161,9 +173,9 @@ fun SaveSlotScreen(
                 }
                 Spacer(Modifier.width(8.dp))
                 if (LocalGamepad.current.padActive) PadGlyph("START")
-                // Touch only (Start opens settings); unfocusable so it never shows a focus highlight.
-                IconButton(onClick = onNavigateSettings, modifier = Modifier.focusProperties { canFocus = false }) {
-                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = TextSecondary)
+                // Touch only (Start opens the game menu); unfocusable so it never shows a focus highlight.
+                IconButton(onClick = ::openGameMenu, modifier = Modifier.focusProperties { canFocus = false }) {
+                    Icon(Icons.Default.Settings, contentDescription = "Game settings", tint = TextSecondary)
                 }
             }
 
@@ -258,6 +270,21 @@ fun SaveSlotScreen(
                 dismissLabel = null,
                 onConfirm = onDismissEmulatorRunning,
                 onDismiss = onDismissEmulatorRunning
+            )
+        }
+
+        if (showGameMenu) {
+            GameMenu(
+                gameName = state.gameInfo?.name,
+                emulatorName = state.emulatorName,
+                items = state.tracked,
+                note = state.trackingNote,
+                onToggle = gameMenu.onToggle,
+                onRemove = gameMenu.onRemove,
+                onAdd = gameMenu.onAdd,
+                onNote = gameMenu.onNote,
+                onOpenSettings = { showGameMenu = false; onNavigateSettings() },
+                onDismiss = { showGameMenu = false }
             )
         }
 

@@ -6,8 +6,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [GameEntity::class, SaveSlotEntity::class, ProfileEntity::class],
-    version = 3,
+    entities = [GameEntity::class, SaveSlotEntity::class, ProfileEntity::class, GameTrackingEntity::class],
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -19,6 +19,13 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE games ADD COLUMN activeHash TEXT")
+            }
+        }
+
+        /** 3 → 4: per-game tracking (game_tracking). */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `game_tracking` (`gameKey` TEXT NOT NULL, `json` TEXT NOT NULL, PRIMARY KEY(`gameKey`))")
             }
         }
     }

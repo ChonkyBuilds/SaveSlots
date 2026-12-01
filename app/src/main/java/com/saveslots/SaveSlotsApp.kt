@@ -18,7 +18,7 @@ class SaveSlotsApp : Application() {
 
     val database by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "saveslots.db")
-            .addMigrations(AppDatabase.MIGRATION_2_3)
+            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
             .fallbackToDestructiveMigration()   // pre-release: schema changes wipe the DB
             .build()
     }
