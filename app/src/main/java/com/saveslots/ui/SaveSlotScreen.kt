@@ -80,7 +80,6 @@ fun SaveSlotScreen(
     // being renamed, so changing only its case is allowed.
     fun clash(name: String, except: SaveSlotUi? = null) =
         state.slots.firstOrNull { it.id != except?.id && it.name.trim().equals(name.trim(), ignoreCase = true) }
-    fun nameTaken(name: String) = clash(name) != null
     fun duplicateError(name: String, except: SaveSlotUi? = null) =
         clash(name, except)?.let { "A slot named \"${it.name}\" already exists" }
 
@@ -229,8 +228,7 @@ fun SaveSlotScreen(
         if (showNewSlotDialog) {
             PadTextInput(
                 title = "New Save Slot",
-                initial = generateSequence(state.slots.size + 1) { it + 1 }
-                    .map { "Slot $it" }.first { !nameTaken(it) },
+                initial = "",
                 validate = { duplicateError(it) },
                 onConfirm = { name -> onCreateSlot(name); showNewSlotDialog = false },
                 onDismiss = { showNewSlotDialog = false }
