@@ -92,19 +92,8 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             val gameInfo = runCatching { container.metadataReader.getGameInfo(request.romPath, p.system) }.getOrNull()
             _state.update { it.copy(gameInfo = gameInfo, emulatorName = p.sourceLabel) }
 
-            // The slot folder is the source of truth: move old private data into it (once), then
-            // update the database from this game's folder before showing anything.
-            val synced = runCatching {
-                withContext(Dispatchers.IO) {
-                    syncLock.withLock {
-                        repo.migrateFrom(File(getApplication<Application>().filesDir, "games"))
-                        repo.sync(r.gameKey) { saveDir -> saveSets.hashStored(saveSets.resolve(p, def, r), saveDir) }
-                    }
-                }
-            }.onFailure { e ->
-                Log.e(TAG, "Slot folder sync failed", e)
-                _state.update { it.copy(error = e.message ?: e.toString()) }
-            }.isSuccess
+            // The slot folder is the source of truth: update the database from it before showing anything.
+            val synced = syncFromFolder()
 
             combine(repo.slotsForGame(r.gameKey), repo.gameFlow(r.gameKey), container.prefs.slotSort) { slots, game, sort ->
                 sort to sorted(slots.map { it.toUi(isActive = it.id == game?.activeSlotId) }, sort)
@@ -113,7 +102,31 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             }.launchIn(viewModelScope)
 
             if (synced) backUpOnOpen()
+
+            // Setup (reachable from here) can switch to another slot folder: rebuild from that one.
+            container.prefs.slotsDir.distinctUntilChanged().drop(1)
+                .onEach { if (syncFromFolder()) backUpOnOpen() }
+                .launchIn(viewModelScope)
         }
+    }
+
+    /**
+     * Move old private data into the slot folder (once), then update the database from this
+     * game's folder. False (error shown) if the folder can't be used.
+     */
+    private suspend fun syncFromFolder(): Boolean {
+        val (p, def, r) = Triple(profile!!, definition!!, rom!!)
+        return runCatching {
+            withContext(Dispatchers.IO) {
+                syncLock.withLock {
+                    repo.migrateFrom(File(getApplication<Application>().filesDir, "games"))
+                    repo.sync(r.gameKey) { saveDir -> saveSets.hashStored(saveSets.resolve(p, def, r), saveDir) }
+                }
+            }
+        }.onFailure { e ->
+            Log.e(TAG, "Slot folder sync failed", e)
+            _state.update { it.copy(error = e.message ?: e.toString()) }
+        }.isSuccess
     }
 
     /**
@@ -194,8 +207,9 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * If the live save differs from what the active slot holds, the game was played since: store
      * it in the active slot, so a live save is never overwritten without being stored somewhere.
-     * With no active slot it goes into a new one that becomes active: "Imported save" for a game
-     * with no slots yet, otherwise "Recovered …". Returns the slot now holding the live save
+     * With no active slot, a slot with identical content becomes active; otherwise the save goes
+     * into a new slot that becomes active: "Imported save" for a game with no slots yet, else
+     * "Recovered …". Returns the slot now holding the live save
      * (null if there is no live save) and the live hash.
      */
     private suspend fun captureIfChanged(entries: List<LiveEntry>): Pair<Long?, String?> {
@@ -203,6 +217,14 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         val live = saveSets.hashLive(entries) ?: return null to null
         val active = repo.activeSlotId(key)?.let { repo.slot(it) }
         if (active != null && active.contentHash == live) return active.id to live
+        if (active == null) {
+            // No active slot (e.g. after switching the slot folder): a slot already holding exactly
+            // this save owns it, rather than storing a duplicate.
+            repo.slotsNow(key).firstOrNull { it.contentHash == live }?.let { same ->
+                repo.setActiveSlot(key, same.id)
+                return same.id to live
+            }
+        }
 
         val ownerId = active?.id ?: repo.createSlot(key,
             if (repo.slotsNow(key).isEmpty()) "Imported save" else "Recovered ${fmt.format(Date())}")

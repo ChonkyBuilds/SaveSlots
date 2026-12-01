@@ -177,12 +177,16 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
         Button(
             onClick = vm::writeConfig,
             enabled = state.problem == null,
-            colors = ButtonDefaults.buttonColors(containerColor = if (state.needsWrite) AccentGold else AccentCyan),
+            colors = ButtonDefaults.buttonColors(containerColor = if (state.needsWrite || state.configMissing) AccentGold else AccentCyan),
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).focusRing(CircleShape)
                 .focusProperties { canFocus = listAtEnd }
         ) {
             Text(
-                if (state.needsWrite) "Write ES-DE configuration (changes pending)" else "Write ES-DE configuration",
+                when {
+                    state.configMissing -> "Write ES-DE configuration (not in this ES-DE folder yet)"
+                    state.needsWrite -> "Write ES-DE configuration (changes pending)"
+                    else -> "Write ES-DE configuration"
+                },
                 color = DeepNavy
             )
         }
@@ -193,6 +197,33 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
             onDismiss = { showAddApp = false })
     }
 
+    // Changing the slot folder while the current one has slots: move them, or start empty / use
+    // what's already in the new folder (leaving the current one untouched).
+    state.slotsFolderChoice?.let { change ->
+        val (text, options) = if (change.targetHasSlots)
+            "${change.target.path} already contains save slots. Use those instead of your current " +
+                "ones? Your current folder (${state.slotsDir}) is left as it is." to
+                listOf("Use the slots in the new folder" to TextPrimary, "Cancel" to TextSecondary)
+        else
+            "Your save slots are in ${state.slotsDir}. What should happen when switching to ${change.target.path}?" to
+                listOf("Move my slots there" to TextPrimary,
+                    "Start empty there (keep the current folder as it is)" to TextPrimary,
+                    "Cancel" to TextSecondary)
+        PadChoiceDialog(
+            title = "Change save slots folder",
+            text = text,
+            options = options,
+            onPick = { i ->
+                when {
+                    change.targetHasSlots && i == 0 -> vm.switchSlotsFolder()
+                    !change.targetHasSlots && i == 0 -> vm.moveSlotsFolder()
+                    !change.targetHasSlots && i == 1 -> vm.switchSlotsFolder()
+                    else -> vm.cancelSlotsFolderChoice()
+                }
+            },
+            onDismiss = vm::cancelSlotsFolderChoice
+        )
+    }
     state.message?.let { msg ->
         PadConfirmDialog(
             title = "SaveSlots", text = msg, confirmLabel = "OK", dismissLabel = null,

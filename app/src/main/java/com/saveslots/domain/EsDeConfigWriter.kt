@@ -29,6 +29,11 @@ class EsDeConfigWriter {
 
     data class Result(val systemsFile: File, val systems: Int, val commands: Int, val backups: List<File>)
 
+    /** Whether [esdeDir] has our commands (false e.g. after pointing setup at another ES-DE folder). */
+    fun isWritten(esdeDir: File): Boolean = runCatching {
+        File(esdeDir, "custom_systems/es_systems.xml").readText().contains("%EMULATOR_SAVESLOTS%")
+    }.getOrDefault(false)
+
     fun write(esdeDir: File, catalog: EsDeCatalog, profiles: List<ProfileEntity>): Result {
         val dir = File(esdeDir, "custom_systems").apply { mkdirs() }
         val backups = mutableListOf<File>()

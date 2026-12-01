@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -129,6 +131,50 @@ fun PadConfirmDialog(
             }
             PadTextButton(confirmButton.name, confirmLabel, confirmColor, onConfirm)
         }
+    }
+}
+
+/**
+ * A question with several answers: ▲▼ choose, A picks, B cancels; touch: tap an answer.
+ * [options] are (label, color) in display order; [onPick] gets the index.
+ */
+@Composable
+fun PadChoiceDialog(
+    title: String,
+    text: String,
+    options: List<Pair<String, Color>>,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var highlighted by remember { mutableIntStateOf(0) }
+    PadOverlay(onDismiss = onDismiss, onButton = { b ->
+        when (b) {
+            PadButton.Up -> highlighted = (highlighted - 1).coerceAtLeast(0)
+            PadButton.Down -> highlighted = (highlighted + 1).coerceAtMost(options.lastIndex)
+            PadButton.A -> onPick(highlighted)
+            else -> {}
+        }
+    }) {
+        Text(title, color = TextPrimary, style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(12.dp))
+        Text(text, color = TextSecondary)
+        Spacer(Modifier.height(16.dp))
+        val pad = LocalGamepad.current.padActive
+        options.forEachIndexed { i, (label, color) ->
+            val shape = RoundedCornerShape(10.dp)
+            Text(
+                label, color = color,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .border(2.dp, if (pad && i == highlighted) AccentCyan else Color.Transparent, shape)
+                    .focusProperties { canFocus = false }
+                    .clickable { onPick(i) }
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        PadHints("▲▼" to "Choose", "A" to "Select", "B" to "Cancel")
     }
 }
 

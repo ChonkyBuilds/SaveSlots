@@ -100,8 +100,8 @@ app/src/main/
   that Settings → Usage access sets.
 
 ### Slot storage layout
-A user-visible folder (default `/storage/emulated/0/SaveSlots/saves`, changeable in setup, which moves
-the slots along), so slots survive uninstalling and can be backed up or synced:
+A user-visible folder (default `/storage/emulated/0/SaveSlots/saves`, changeable in setup), so slots
+survive uninstalling and can be backed up or synced:
 ```
 {root}/.nomedia
 {root}/{system}/{romFile}/game.json                     {"activeSlotId": 18}
@@ -115,6 +115,17 @@ game.json, and a slot whose files are newer than its slot.json is rehashed (chan
 Every change writes the folder first, then the DB. If the root can't be used, the picker shows an
 error and changes nothing. The old private layout (`filesDir/games/{gameKey}/slots/{id}/...`) is
 moved over once, then deleted. `SlotStore.lock` serializes all slot file work.
+
+Changing folders in setup. ES-DE, ROMs and each emulator's save folder say where *other* apps keep
+data: changing them only changes where SaveSlots looks (nothing is moved). The ES-DE config lives in
+the ES-DE folder, so setup checks it's there (`EsDeConfigWriter.isWritten`) and turns the Write
+button gold if not. Slots are keyed by system + ROM file name, so a new ROMs folder keeps them. The
+slot folder is SaveSlots' own data: current folder empty → just switch; it has slots → ask "move them
+there" / "start empty there" (target empty) or "use the slots there" (target has slots; never
+merged). Switching to a folder that has slots clears its game.json active markers (the emulators'
+current saves belong to the old folder's slots); the next backup makes a slot with identical content
+active, else stores a "Recovered" slot, so nothing is overwritten. An open picker re-syncs when the
+folder changes.
 
 ### Database
 Room, `fallbackToDestructiveMigration()` while pre-release (schema changes wipe the DB; slots

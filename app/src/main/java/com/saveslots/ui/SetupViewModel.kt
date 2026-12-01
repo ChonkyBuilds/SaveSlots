@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.saveslots.SaveSlotsApp
 import com.saveslots.data.db.ProfileEntity
+import com.saveslots.data.repository.SlotStore
 import com.saveslots.domain.EmulatorCandidate
 import com.saveslots.domain.EsDeCatalog
 import com.saveslots.domain.InstalledApp
@@ -30,7 +31,9 @@ data class SetupUiState(
     val systems: List<SystemUi> = emptyList(),
     val apps: List<InstalledApp> = emptyList(),
     val message: String? = null,
-    val needsWrite: Boolean = false       // profiles changed since ES-DE config was written
+    val needsWrite: Boolean = false,      // profiles changed since ES-DE config was written
+    val configMissing: Boolean = false,   // esdeDir has no SaveSlots config (folder changed, ES-DE reset)
+    val slotsFolderChoice: SlotStore.RootChange? = null   // asking how to change the slot folder
 )
 
 data class SystemUi(val name: String, val fullName: String, val romCount: Int, val options: List<OptionUi>)
@@ -106,6 +109,10 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
                 launchDelayMs = prefs.launchDelayMs.first())
         }
         c.profiles.allNow().forEach(::refreshDetection)
+        // The config is written into the ES-DE folder; if it isn't there (folder changed, or ES-DE
+        // reinstalled), ES-DE won't offer our emulators until it's written again.
+        val missing = c.profiles.allNow().isNotEmpty() && withContext(Dispatchers.IO) { !c.configWriter.isWritten(File(esdeDir)) }
+        _state.update { it.copy(configMissing = missing) }
         rebuild()
     }
 
@@ -254,20 +261,56 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- folders, settings, writing -----------------------------------------------------------
 
-    fun setEsdeDir(path: String) = viewModelScope.launch { prefs.setEsdeDir(path); reload() }
+    fun setEsdeDir(path: String) = viewModelScope.launch {
+        prefs.setEsdeDir(path)
+        reload()
+        if (_state.value.problem == null && _state.value.configMissing)
+            message("ES-DE in this folder doesn't know SaveSlots yet. Press \"Write ES-DE configuration\", then restart ES-DE.")
+    }
 
     fun setRomDir(path: String) = viewModelScope.launch { prefs.setRomDir(path); reload() }
 
-    /** Moves existing slots into [path] (see SlotStore.moveRoot), then uses it. */
+    /**
+     * The current folder has no slots: just switch. Otherwise ask ([SetupUiState.slotsFolderChoice]):
+     * move them there or start empty there (new folder empty), or use the slots already there.
+     */
     fun setSlotsDir(path: String) = viewModelScope.launch {
-        val store = c.slotStore
-        runCatching { withContext(Dispatchers.IO) { store.lock.withLock { store.moveRoot(File(path)) } } }
-            .onSuccess { message("Save slots are now stored in $path.") }
-            .onFailure { e ->
-                Log.e(TAG, "Moving the slot folder failed", e)
-                message("Could not change the save slot folder: ${e.message}")
-            }
-        _state.update { it.copy(slotsDir = prefs.slotsDir.first()) }
+        val change = runCatching { withContext(Dispatchers.IO) { c.slotStore.checkNewRoot(File(path)) } }
+            .getOrElse { e -> return@launch message("Could not change the save slot folder: ${e.message}") }
+            ?: return@launch
+        if (change.currentHasSlots) _state.update { it.copy(slotsFolderChoice = change) }
+        else switchSlotsFolder(change)
+    }
+
+    fun cancelSlotsFolderChoice() = _state.update { it.copy(slotsFolderChoice = null) }
+
+    /** Copy the slots to the chosen folder and use it; the old folder is removed. */
+    fun moveSlotsFolder() = changeSlotsFolder("Moved your save slots to") { store, change -> store.moveRoot(change.target) }
+
+    /** Use the chosen folder as it is; the old folder is left untouched. */
+    fun switchSlotsFolder(change: SlotStore.RootChange? = _state.value.slotsFolderChoice) {
+        change ?: return
+        val verb = if (change.targetHasSlots) "Now using the save slots in" else "Save slots will now be stored in"
+        changeSlotsFolder(verb, change) { store, ch -> store.switchRoot(ch.target) }
+    }
+
+    private fun changeSlotsFolder(
+        done: String,
+        change: SlotStore.RootChange? = _state.value.slotsFolderChoice,
+        action: suspend (SlotStore, SlotStore.RootChange) -> Unit
+    ) {
+        change ?: return
+        _state.update { it.copy(slotsFolderChoice = null) }
+        viewModelScope.launch {
+            val store = c.slotStore
+            runCatching { withContext(Dispatchers.IO) { store.lock.withLock { action(store, change) } } }
+                .onSuccess { message("$done ${change.target.path}.") }
+                .onFailure { e ->
+                    Log.e(TAG, "Changing the slot folder failed", e)
+                    message("Could not change the save slot folder: ${e.message}")
+                }
+            _state.update { it.copy(slotsDir = prefs.slotsDir.first()) }
+        }
     }
 
     fun setLaunchDelay(ms: Int) = viewModelScope.launch {
@@ -286,7 +329,7 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
             Log.e(TAG, "Writing ES-DE config failed", e)
             return@launch message("Could not write ES-DE configuration: ${e.message}")
         }
-        _state.update { it.copy(needsWrite = false) }
+        _state.update { it.copy(needsWrite = false, configMissing = false) }
         message(buildString {
             append("Wrote ${result.commands} emulator option(s) for ${result.systems} system(s) to ${result.systemsFile.parent}. ")
             if (result.backups.isNotEmpty()) append("Your previous files were backed up (${result.backups.joinToString { it.name }}). ")

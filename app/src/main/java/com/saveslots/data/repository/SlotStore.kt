@@ -170,29 +170,49 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
         Log.e(TAG, "Moved slots from $legacy to ${root()}")
     }
 
+    /** What changing the slot folder to a new one would involve; see [checkNewRoot]. */
+    data class RootChange(val target: File, val currentHasSlots: Boolean, val targetHasSlots: Boolean)
+
+    /** Null if [to] is the current folder. Throws if one folder is inside the other. */
+    suspend fun checkNewRoot(to: File): RootChange? {
+        val src = root().canonicalFile
+        val dst = to.canonicalFile
+        if (src == dst) return null
+        if (dst.path.startsWith(src.path + File.separator) || src.path.startsWith(dst.path + File.separator))
+            throw IOException("The new folder can't be inside the current one, or the other way round.")
+        return RootChange(dst, hasSlots(src), hasSlots(dst))
+    }
+
     /**
-     * Change the slot folder to [to], moving the slots along (setup). Call holding [lock].
-     * - the current folder has no slots: just switch ([to] may already hold slots, e.g. a backup
-     *   or a folder synced from another device; each game's index is rebuilt when it's opened).
-     * - both have slots: refused, so neither is overwritten.
-     * Otherwise copies, checks every file arrived, deletes the old folder, then switches.
+     * Move the slots to [to] (which must hold none) and use it: copies, checks every file
+     * arrived, switches, then deletes the old folder. Call holding [lock].
      */
     suspend fun moveRoot(to: File) {
         val src = root().canonicalFile
         val dst = to.canonicalFile
-        if (src == dst) return
-        if (dst.path.startsWith(src.path + File.separator) || src.path.startsWith(dst.path + File.separator))
-            throw IOException("The new folder can't be inside the current one, or the other way round.")
-        if (hasSlots(src)) {
-            if (hasSlots(dst)) throw IOException("$dst already contains save slots. Choose an empty folder.")
-            copyTreeDurably(src, dst)
-            if (treeSummary(src) != treeSummary(dst)) throw IOException("Copying the save slots to $dst failed; nothing was changed.")
-            prefs.setSlotsDir(dst.path)
-            src.deleteRecursively()
-        } else {
-            prefs.setSlotsDir(dst.path)
-        }
-        Log.e(TAG, "Slot folder is now $dst")
+        if (hasSlots(dst)) throw IOException("$dst already contains save slots.")
+        copyTreeDurably(src, dst)
+        if (treeSummary(src) != treeSummary(dst)) throw IOException("Copying the save slots to $dst failed; nothing was changed.")
+        prefs.setSlotsDir(dst.path)
+        src.deleteRecursively()
+        Log.e(TAG, "Moved slots to $dst")
+    }
+
+    /**
+     * Use [to] as it is, leaving the current folder untouched. Call holding [lock].
+     * The emulators' current saves belong to the old folder's slots, so [to]'s active-slot
+     * markers are cleared: otherwise the next backup would copy a current save over whatever
+     * [to] marks active (e.g. a slot in a backup). The backup then makes a slot with the same
+     * content active, or stores the save in a new "Recovered" slot.
+     */
+    suspend fun switchRoot(to: File) {
+        val dst = to.canonicalFile
+        if (!dst.isDirectory && !dst.mkdirs()) throw IOException("Can't create $dst")
+        dst.listFiles { f -> f.isDirectory }.orEmpty()
+            .flatMap { sys -> sys.listFiles { f -> File(f, GAME_META).isFile }.orEmpty().toList() }
+            .forEach { game -> writeJson(File(game, GAME_META), JSONObject().put("activeSlotId", JSONObject.NULL)) }
+        prefs.setSlotsDir(dst.path)
+        Log.e(TAG, "Switched slot folder to $dst")
     }
 
     private suspend fun ensureRoot() {
