@@ -28,13 +28,13 @@ data class LiveEntry(val index: Int, val isDir: Boolean, val file: File) {
 }
 
 /**
- * Moves save sets between the emulator's live location and SaveSlots' private storage:
- * `filesDir/games/{system}/{romFile}/slots/{slotId}/{entryIndex}/...`
+ * Moves save sets between the emulator's live location and a slot's stored copy, a folder
+ * `{saveDir}/{entryIndex}/...` (where slots live is up to [com.saveslots.data.repository.SlotStore]).
  *
  * Slots are compared by a content hash rather than timestamps: copying resets mtimes and
  * handheld storage reports them unreliably.
  */
-class SaveSetManager(private val filesDir: File) {
+class SaveSetManager {
 
     fun resolve(profile: ProfileEntity, definition: EmulatorDefinition, rom: RomIdentity): List<LiveEntry> {
         val layout = definition.layout(profile.layoutId)
@@ -46,8 +46,6 @@ class SaveSetManager(private val filesDir: File) {
         }
     }
 
-    fun slotDir(gameKey: String, slotId: Long) = File(filesDir, "games/$gameKey/slots/$slotId")
-
     /** Hash of the live save set, or null when no save exists yet. */
     fun hashLive(entries: List<LiveEntry>): String? =
         hash(entries.associate { it.index to it.liveFiles() })
@@ -57,10 +55,8 @@ class SaveSetManager(private val filesDir: File) {
         entries.flatMap { it.liveFiles().values }.maxOfOrNull { it.lastModified() }?.takeIf { it > 0 }
 
     /** Hash of the slot's stored copy, limited to [entries] (what a restore would write). */
-    fun hashStored(entries: List<LiveEntry>, gameKey: String, slotId: Long): String? {
-        val dir = slotDir(gameKey, slotId)
-        return hash(entries.associate { it.index to filesUnder(File(dir, "${it.index}")) })
-    }
+    fun hashStored(entries: List<LiveEntry>, saveDir: File): String? =
+        hash(entries.associate { it.index to filesUnder(File(saveDir, "${it.index}")) })
 
     /**
      * Copy the live save set into the slot. Returns the stored hash (null = nothing to store).
@@ -68,10 +64,9 @@ class SaveSetManager(private val filesDir: File) {
      * [CaptureMismatchException].
      */
     fun capture(
-        entries: List<LiveEntry>, gameKey: String, slotId: Long,
+        entries: List<LiveEntry>, dest: File,
         accept: (String?) -> Boolean = { true }
     ): String? {
-        val dest = slotDir(gameKey, slotId)
         val tmp = File(dest.path + ".tmp").apply { deleteRecursively() }
         val stored = entries.associate { entry ->
             entry.index to entry.liveFiles().mapValues { (rel, src) ->
@@ -93,8 +88,7 @@ class SaveSetManager(private val filesDir: File) {
      * Replace the live save set with the slot's stored copy. An empty slot clears the live
      * save so the game starts fresh — callers must capture the live save first.
      */
-    fun restore(entries: List<LiveEntry>, gameKey: String, slotId: Long) {
-        val src = slotDir(gameKey, slotId)
+    fun restore(entries: List<LiveEntry>, src: File) {
         for (entry in entries) {
             if (entry.isDir) entry.file.deleteRecursively()
             else entry.liveFiles().values.forEach { it.delete() }
@@ -104,10 +98,6 @@ class SaveSetManager(private val filesDir: File) {
             val target = if (entry.isDir) entry.file else entry.file.parentFile ?: continue
             filesUnder(stored).forEach { (rel, f) -> copyDurably(f, File(target, rel)) }
         }
-    }
-
-    fun deleteSlot(gameKey: String, slotId: Long) {
-        slotDir(gameKey, slotId).deleteRecursively()
     }
 
     private fun hash(entries: Map<Int, Map<String, File>>): String? {
@@ -141,6 +131,15 @@ private fun copyDurably(src: File, dst: File): File {
     }
     return dst
 }
+
+/** Copy a folder tree, fsyncing each file (moving slot storage). */
+fun copyTreeDurably(src: File, dst: File) {
+    filesUnder(src).forEach { (rel, f) -> copyDurably(f, File(dst, rel)) }
+}
+
+/** Newest modification time of anything (files and folders) under [dir], 0 if empty. */
+fun newestUnder(dir: File): Long =
+    if (!dir.exists()) 0 else dir.walkTopDown().maxOf { it.lastModified() }
 
 private fun filesUnder(dir: File): Map<String, File> =
     if (!dir.isDirectory) emptyMap()

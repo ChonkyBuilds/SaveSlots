@@ -4,7 +4,7 @@ import android.app.Application
 import androidx.room.Room
 import com.saveslots.data.db.AppDatabase
 import com.saveslots.data.preferences.AppPreferences
-import com.saveslots.data.repository.SaveSlotRepository
+import com.saveslots.data.repository.SlotStore
 import com.saveslots.domain.EmulatorDefinitionLoader
 import com.saveslots.domain.EmulatorDetector
 import com.saveslots.domain.EmulatorLauncher
@@ -22,13 +22,13 @@ class SaveSlotsApp : Application() {
     }
 
     val prefs by lazy { AppPreferences(this) }
-    val repository by lazy { SaveSlotRepository(database.saveSlotDao()) }
+    val slotStore by lazy { SlotStore(database.saveSlotDao(), prefs) }
     val profiles by lazy { database.profileDao() }
     val definitions by lazy { EmulatorDefinitionLoader(this) }
     val detector by lazy { EmulatorDetector(this, definitions) }
     val configWriter by lazy { EsDeConfigWriter() }
     val metadataReader by lazy { EsDeMetadataReader(prefs) }
-    val saveSets by lazy { SaveSetManager(filesDir) }
+    val saveSets by lazy { SaveSetManager() }
     val emulatorLauncher by lazy { EmulatorLauncher() }
 
     /** Parsed lazily: reading ES-DE's APK takes a moment and fails if ES-DE isn't installed. */

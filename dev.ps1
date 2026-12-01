@@ -64,10 +64,10 @@ function Unfixture {
     Adb shell "rm -f '$Rom' '/storage/emulated/0/DraStic/backup/$name.dsv' '/storage/emulated/0/DraStic/backup/$name.sav'"
 }
 
-# Show SaveSlots' private slot storage: files/games/{system}/{rom}/slots/{slotId}/{entry}/...
-# (run-as works because this is a debug build)
+# Show the slot folder (default location; setup can change it):
+# saves/{system}/{rom}/game.json, saves/{system}/{rom}/{slotId}/slot.json + save/{entry}/...
 function Inspect {
-    & $Adb shell run-as $Pkg find files/games -type f
+    & $Adb shell find /storage/emulated/0/SaveSlots/saves -type f
 }
 
 function Logs {
@@ -93,7 +93,7 @@ switch ($Command) {
     "run"     { Install; Grant; Launch }
     "logs"    { Logs }
     "inspect" { Inspect }
-    "reset"   { Adb shell pm clear $Pkg; Grant }   # wipe DB, DataStore, slot files
+    "reset"   { Adb shell pm clear $Pkg; Grant }   # wipe DB + DataStore; slots stay in SaveSlots/saves
     "stop"    { Adb shell am force-stop $Pkg }
     "screenshot" {
         $out = if ($Arg1) { $Arg1 } else { "screen.png" }
@@ -116,7 +116,7 @@ Usage: .\dev.ps1 <command> [args] [-Rom <path>] [-Profile <system/slug>]
   fixture / unfixture     Create / remove a fake DS game with DraStic saves
   inspect                 List SaveSlots' stored slot files
   logs                    Stream app logcat (or crashes if not running)
-  reset                   Clear all app data (DB, prefs, slots)
+  reset                   Clear app data (DB, prefs); slots in SaveSlots/saves are kept
   stop                    Force-stop the app
   screenshot [file.png]   Save a screenshot of the device screen
 

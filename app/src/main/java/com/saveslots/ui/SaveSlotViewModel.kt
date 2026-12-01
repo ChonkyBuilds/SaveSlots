@@ -19,7 +19,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -56,8 +55,8 @@ sealed class SaveSlotEvent {
 class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
 
     private val container = app as SaveSlotsApp
-    private val repo = container.repository
     private val saveSets = container.saveSets
+    private val repo = container.slotStore
 
     private val _state = MutableStateFlow(SaveSlotUiState())
     val state: StateFlow<SaveSlotUiState> = _state.asStateFlow()
@@ -72,8 +71,8 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     private var definition: EmulatorDefinition? = null
     private var rom: RomIdentity? = null
 
-    /** Serializes save-file work: the backup on open must not overlap a load or a delete. */
-    private val syncLock = Mutex()
+    /** Serializes slot file work: the backup on open must not overlap a load, a delete, or setup moving the folder. */
+    private val syncLock = repo.lock
 
     fun init(request: LaunchRequest) {
         if (rom != null) return
@@ -93,13 +92,27 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             val gameInfo = runCatching { container.metadataReader.getGameInfo(request.romPath, p.system) }.getOrNull()
             _state.update { it.copy(gameInfo = gameInfo, emulatorName = p.sourceLabel) }
 
+            // The slot folder is the source of truth: move old private data into it (once), then
+            // update the database from this game's folder before showing anything.
+            val synced = runCatching {
+                withContext(Dispatchers.IO) {
+                    syncLock.withLock {
+                        repo.migrateFrom(File(getApplication<Application>().filesDir, "games"))
+                        repo.sync(r.gameKey) { saveDir -> saveSets.hashStored(saveSets.resolve(p, def, r), saveDir) }
+                    }
+                }
+            }.onFailure { e ->
+                Log.e(TAG, "Slot folder sync failed", e)
+                _state.update { it.copy(error = e.message ?: e.toString()) }
+            }.isSuccess
+
             combine(repo.slotsForGame(r.gameKey), repo.gameFlow(r.gameKey), container.prefs.slotSort) { slots, game, sort ->
                 sort to sorted(slots.map { it.toUi(isActive = it.id == game?.activeSlotId) }, sort)
             }.onEach { (sort, slotUis) ->
                 _state.update { it.copy(isLoading = false, slots = slotUis, sort = sort) }
             }.launchIn(viewModelScope)
 
-            backUpOnOpen()
+            if (synced) backUpOnOpen()
         }
     }
 
@@ -192,7 +205,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         if (active != null && active.contentHash == live) return active.id to live
 
         val ownerId = active?.id ?: repo.createSlot(key,
-            if (repo.slotsForGame(key).first().isEmpty()) "Imported save" else "Recovered ${fmt.format(Date())}")
+            if (repo.slotsNow(key).isEmpty()) "Imported save" else "Recovered ${fmt.format(Date())}")
         val (hash, savedAt) = captureVerified(entries, key, ownerId)
         repo.setSlotContent(ownerId, hash, savedAt)
         if (active == null) repo.setActiveSlot(key, ownerId)
@@ -218,7 +231,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 // Put the previous save back; otherwise the half-written files would be captured
                 // into the active slot at the next launch, replacing its good copy.
-                liveOwner?.let { owner -> runCatching { saveSets.restore(entries, key, owner) } }
+                liveOwner?.let { owner -> runCatching { saveSets.restore(entries, repo.saveDir(key, owner)) } }
                 throw e
             }
             Log.e(TAG, "Restored slot ${target.id} (${target.slotName}) of $key")
@@ -231,12 +244,12 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
      * replaced if it does). A mismatch means something wrote to the save meanwhile (an emulator
      * still running); try once more, then give up.
      */
-    private fun captureVerified(entries: List<LiveEntry>, key: String, slotId: Long): Pair<String?, Long?> {
+    private suspend fun captureVerified(entries: List<LiveEntry>, key: String, slotId: Long): Pair<String?, Long?> {
         repeat(ATTEMPTS) { attempt ->
             val before = saveSets.hashLive(entries)
             val savedAt = saveSets.liveModifiedAt(entries)
             try {
-                return saveSets.capture(entries, key, slotId, accept = { it == before }) to savedAt
+                return saveSets.capture(entries, repo.saveDir(key, slotId), accept = { it == before }) to savedAt
             } catch (e: CaptureMismatchException) {
                 Log.e(TAG, "Capture of $key into slot $slotId didn't match the live save (attempt ${attempt + 1})")
             }
@@ -246,10 +259,11 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Restore, then check the live save now hashes the same as the slot's stored copy. */
-    private fun restoreVerified(entries: List<LiveEntry>, key: String, slotId: Long) {
-        val expected = saveSets.hashStored(entries, key, slotId)
+    private suspend fun restoreVerified(entries: List<LiveEntry>, key: String, slotId: Long) {
+        val stored = repo.saveDir(key, slotId)
+        val expected = saveSets.hashStored(entries, stored)
         repeat(ATTEMPTS) { attempt ->
-            saveSets.restore(entries, key, slotId)
+            saveSets.restore(entries, stored)
             if (saveSets.hashLive(entries) == expected) return
             Log.e(TAG, "Restore of slot $slotId of $key didn't verify (attempt ${attempt + 1})")
         }
@@ -259,22 +273,27 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
 
     fun createSlot(name: String) {
         val r = rom ?: return
-        viewModelScope.launch {
-            repo.createSlot(r.gameKey, name.ifBlank { "Slot ${_state.value.slots.size + 1}" })
-        }
+        slotChange { repo.createSlot(r.gameKey, name.ifBlank { "Slot ${_state.value.slots.size + 1}" }) }
     }
 
     fun renameSlot(slot: SaveSlotUi, newName: String) {
-        viewModelScope.launch { repo.renameSlot(slot.id, newName) }
+        if (rom == null) return
+        slotChange { repo.renameSlot(slot.id, newName) }
     }
 
     fun deleteSlot(slot: SaveSlotUi) {
-        val r = rom ?: return
+        if (rom == null) return
+        slotChange { repo.deleteSlot(slot.id) }
+    }
+
+    /** Slot changes write files in the slot folder: off the main thread, one at a time, errors shown. */
+    private fun slotChange(change: suspend () -> Unit) {
         viewModelScope.launch {
-            syncLock.withLock {
-                withContext(Dispatchers.IO) { saveSets.deleteSlot(r.gameKey, slot.id) }
-                repo.deleteSlot(slot.id)
-            }
+            runCatching { withContext(Dispatchers.IO) { syncLock.withLock { change() } } }
+                .onFailure { e ->
+                    Log.e(TAG, "Slot change failed", e)
+                    _state.update { it.copy(error = e.message ?: e.toString()) }
+                }
         }
     }
 

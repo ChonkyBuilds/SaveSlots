@@ -42,8 +42,8 @@ app/src/main/
 │   ├── data/
 │   │   ├── db/                      # Room: games, save_slots, profiles (SaveSlotEntity.kt, SaveSlotDao.kt)
 │   │   ├── model/                   # EmulatorDefinition (save layouts), LaunchRequest, GameInfo
-│   │   ├── preferences/AppPreferences.kt   # DataStore: ES-DE dir, ROM dir, launch delay
-│   │   └── repository/SaveSlotRepository.kt
+│   │   ├── preferences/AppPreferences.kt   # DataStore: ES-DE, ROM and slot dirs, launch delay, sort
+│   │   └── repository/SlotStore.kt  # Slot folder (source of truth) + DB index, sync, migration
 │   ├── domain/
 │   │   ├── EsDeCatalog.kt           # Reads es_systems.xml + es_find_rules.xml out of the ES-DE APK
 │   │   ├── EmulatorDetector.kt      # Installed apps → launch candidates (EXACT / FORK / GENERIC)
@@ -99,13 +99,26 @@ app/src/main/
   without them the check is skipped. dumpsys needs the usage-stats *permission*, not just the AppOp
   that Settings → Usage access sets.
 
-### Internal save storage layout
+### Slot storage layout
+A user-visible folder (default `/storage/emulated/0/SaveSlots/saves`, changeable in setup, which moves
+the slots along), so slots survive uninstalling and can be backed up or synced:
 ```
-filesDir/games/{system}/{romFile}/slots/{slotId}/{entryIndex}/...   (entryIndex = position in the layout)
+{root}/.nomedia
+{root}/{system}/{romFile}/game.json                     {"activeSlotId": 18}
+{root}/{system}/{romFile}/{slotId}/slot.json             id, name, createdAt, savedAt, hash
+{root}/{system}/{romFile}/{slotId}/save/{entryIndex}/... (entryIndex = position in the layout)
 ```
+The folder is the source of truth; the DB is an index `SlotStore.sync` rebuilds per game when its
+picker opens: slot folders → rows (a non-numeric or clashing folder gets a fresh id and is renamed;
+one without slot.json is adopted), rows without a folder are dropped, the active slot comes from
+game.json, and a slot whose files are newer than its slot.json is rehashed (changed outside the app).
+Every change writes the folder first, then the DB. If the root can't be used, the picker shows an
+error and changes nothing. The old private layout (`filesDir/games/{gameKey}/slots/{id}/...`) is
+moved over once, then deleted. `SlotStore.lock` serializes all slot file work.
 
 ### Database
-Room, `fallbackToDestructiveMigration()` while pre-release (schema changes wipe the DB).
+Room, `fallbackToDestructiveMigration()` while pre-release (schema changes wipe the DB; slots
+are rebuilt from the slot folder, but profiles and settings are lost).
 `games(gameKey, activeSlotId)`, `save_slots(id, gameKey, slotName, createdAt, lastModifiedAt, contentHash)`,
 `profiles(...)` — see `SaveSlotEntity.kt`.
 

@@ -16,6 +16,7 @@ import com.saveslots.ui.input.ButtonMapping
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -23,6 +24,7 @@ data class SetupUiState(
     val loading: Boolean = true,
     val esdeDir: String = "",
     val romDir: String = "",
+    val slotsDir: String = "",
     val launchDelayMs: Int = 0,
     val problem: String? = null,          // blocking setup issue (ES-DE missing, folder wrong)
     val systems: List<SystemUi> = emptyList(),
@@ -100,7 +102,7 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         _state.update {
-            it.copy(loading = false, esdeDir = esdeDir, romDir = romDir, problem = problem,
+            it.copy(loading = false, esdeDir = esdeDir, romDir = romDir, slotsDir = prefs.slotsDir.first(), problem = problem,
                 launchDelayMs = prefs.launchDelayMs.first())
         }
         c.profiles.allNow().forEach(::refreshDetection)
@@ -255,6 +257,18 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
     fun setEsdeDir(path: String) = viewModelScope.launch { prefs.setEsdeDir(path); reload() }
 
     fun setRomDir(path: String) = viewModelScope.launch { prefs.setRomDir(path); reload() }
+
+    /** Moves existing slots into [path] (see SlotStore.moveRoot), then uses it. */
+    fun setSlotsDir(path: String) = viewModelScope.launch {
+        val store = c.slotStore
+        runCatching { withContext(Dispatchers.IO) { store.lock.withLock { store.moveRoot(File(path)) } } }
+            .onSuccess { message("Save slots are now stored in $path.") }
+            .onFailure { e ->
+                Log.e(TAG, "Moving the slot folder failed", e)
+                message("Could not change the save slot folder: ${e.message}")
+            }
+        _state.update { it.copy(slotsDir = prefs.slotsDir.first()) }
+    }
 
     fun setLaunchDelay(ms: Int) = viewModelScope.launch {
         prefs.setLaunchDelayMs(ms); _state.update { it.copy(launchDelayMs = ms) }

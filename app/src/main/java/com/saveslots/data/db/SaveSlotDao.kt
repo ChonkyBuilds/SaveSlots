@@ -12,8 +12,21 @@ interface SaveSlotDao {
     @Query("SELECT * FROM save_slots WHERE id = :id")
     suspend fun slot(id: Long): SaveSlotEntity?
 
+    @Query("SELECT * FROM save_slots WHERE gameKey = :gameKey")
+    suspend fun slotsForGameNow(gameKey: String): List<SaveSlotEntity>
+
+    @Query("SELECT * FROM save_slots")
+    suspend fun allSlots(): List<SaveSlotEntity>
+
+    @Query("SELECT * FROM games")
+    suspend fun allGames(): List<GameEntity>
+
     @Insert
     suspend fun insertSlot(slot: SaveSlotEntity): Long
+
+    /** Insert or replace, keeping [SaveSlotEntity.id] (rebuilding the index from the folder). */
+    @Upsert
+    suspend fun upsertSlot(slot: SaveSlotEntity)
 
     @Update
     suspend fun updateSlot(slot: SaveSlotEntity)

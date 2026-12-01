@@ -109,6 +109,9 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
                 Section("1 · Folders") {
                     FolderRow("ES-DE folder", state.esdeDir) { pickFolder(vm::setEsdeDir) }
                     FolderRow("ROMs folder", state.romDir) { pickFolder(vm::setRomDir) }
+                    // Slots live here, not inside the app, so they survive uninstalling and can be
+                    // backed up or synced. Changing it moves the existing slots along.
+                    FolderRow("Save slots folder", state.slotsDir) { pickFolder(vm::setSlotsDir) }
                 }
             }
             item {
