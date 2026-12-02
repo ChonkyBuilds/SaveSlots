@@ -176,11 +176,14 @@ fun SaveSlotScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             )
 
+            // Three blocks, split by rules: title / slots / controls.
+            BlockDivider()
+
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 // Left: cover art and the actions for the selected row
@@ -216,11 +219,13 @@ fun SaveSlotScreen(
                 }
             }
 
+            BlockDivider()
+
             BottomBar(
                 sort = state.sort,
                 onSort = { showSortDialog = true },
                 onGameMenu = ::openGameMenu,
-                modifier = Modifier.navigationBarsPadding().padding(top = 8.dp, bottom = 12.dp)
+                modifier = Modifier.navigationBarsPadding().padding(top = 10.dp, bottom = 12.dp)
             )
         }
 
@@ -422,6 +427,10 @@ private fun SlotActions(
         }
     }
 }
+
+/** A rule between the picker's blocks (title, slots, controls), inset like the content. */
+@Composable
+private fun BlockDivider() = HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = CardBorder)
 
 /**
  * Bottom row: the controller hints (Choose, Page, Back) on the left, the slot order (Select) and
