@@ -1,5 +1,6 @@
 package com.saveslots.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -53,8 +54,10 @@ data class SaveSlotEntity(
 )
 
 /**
- * One emulator enabled for one ES-DE system; becomes a `saveslots_*` command in ES-DE.
- * [id] ("nds/drastic") is passed back to us by ES-DE in the SS_PROFILE extra.
+ * One emulator enabled for one system, with where it keeps saves. [launcherId] is the launcher
+ * integration that made it (and writes it into its launcher's config, e.g. ES-DE's `saveslots_*`
+ * commands), or "" for one made by the launch wizard. [id] ("nds/drastic") comes back in a
+ * launch's SS_PROFILE extra; integrations other than ES-DE prefix theirs ("<launcherId>:…").
  */
 @Entity(tableName = "profiles")
 data class ProfileEntity(
@@ -68,7 +71,9 @@ data class ProfileEntity(
     val definitionId: String,
     val layoutId: String,
     val baseDir: String,
-    val enabledOptional: String = "" // comma-separated indices of enabled optional entries
+    val enabledOptional: String = "", // comma-separated indices of enabled optional entries
+    @ColumnInfo(defaultValue = "")
+    val launcherId: String = ""
 ) {
     val enabledOptionalSet: Set<Int>
         get() = enabledOptional.split(',').mapNotNull { it.toIntOrNull() }.toSet()

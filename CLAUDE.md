@@ -43,14 +43,15 @@ app/src/main/
 │   ├── data/
 │   │   ├── db/                      # Room: games, save_slots, profiles (SaveSlotEntity.kt, SaveSlotDao.kt)
 │   │   ├── model/                   # EmulatorDefinition (save layouts), LaunchRequest, GameInfo
-│   │   ├── preferences/AppPreferences.kt   # DataStore: root, ES-DE, ROM and slot dirs, launch delay, sort, setup flags
+│   │   ├── preferences/AppPreferences.kt   # DataStore: root and slot dirs, launch delay, sort, setup flags, launcher settings
 │   │   └── repository/
 │   │       ├── SlotStore.kt         # Slot folder (source of truth) + DB index, sync, migration
 │   │       └── ConfigStore.kt       # {root}/config/saveslots.json: the setup, saved/restored
-│   ├── launcher/                    # Launcher support (docs/LAUNCHERS.md)
+│   ├── launcher/                    # Launcher support (docs/LAUNCHERS.md: the integration contract)
 │   │   ├── LaunchContract.kt        # Launcher-neutral launch: SS_PROFILE + ROM (ROM_PATH or data URI)
 │   │   ├── LauncherIntegration.kt   # Plugin interface (metadata, config, setup) + Launchers registry
-│   │   ├── LauncherSetup.kt         # An integration's setup row status + page (Compose), SetupHost
+│   │   ├── LauncherSetup.kt         # An integration's setup row status, page + wizard step (Compose), SetupHost
+│   │   ├── LauncherSettings.kt      # An integration's own settings (DataStore launcher.<id>.*, in the config file)
 │   │   ├── LaunchRules.kt           # ROM / folder → profile for launches without one (wizard)
 │   │   └── esde/                    # Built-in ES-DE integration: EsDeIntegration, EsDeSetup +
 │   │                                #   EsDeSetupViewModel (its setup page: folders, emulators, Write), EsDeCatalog
@@ -112,6 +113,12 @@ app/src/main/
   inside SetupScreen (`page`, B returns). An integration's page is its own `LauncherSetup.Page`
   (ES-DE: `EsDeSetup`, with folders, emulators and the Write button). SetupViewModel holds only
   general settings and the wizard rules.
+- **Integration contract** (docs/LAUNCHERS.md, "Adding a launcher integration"): an integration
+  lives in `launcher/<name>/` and is registered in `SaveSlotsApp.launchers`. Its settings go in its
+  `LauncherSettings` (`prefs.launcher(id)`, keys `launcher.<id>.<key>`, exported to the config file
+  automatically; ES-DE: `dir`, `romDir`, moved there from `esde_dir`/`rom_dir` by a DataStore
+  migration; config files with the old names still import). Its profiles carry `launcherId = id`
+  (DB v6; launch-wizard profiles `""`); ids of non-ES-DE integrations are prefixed `<id>:`.
 - **Launcher id** (`SS_LAUNCHER`): launches name the integration that wrote their launch options
   (ES-DE: `esde`), and metadata is asked of it alone; without it, every integration in order. ES-DE
   config written before this lacks it: `EsDeConfigWriter.isCurrent` → "configuration needs writing".
@@ -218,8 +225,9 @@ makes a slot with identical content active, else stores a "Recovered" slot, so n
 overwritten. An open picker re-syncs when the folder changes.
 
 ### Database
-Room, version 5. Write a real `Migration` for schema changes (`MIGRATION_2_3` adds
-`games.activeHash`, `MIGRATION_3_4` adds `game_tracking`, `MIGRATION_4_5` adds `launch_rules`): `fallbackToDestructiveMigration()` is still set for missing ones, but it wipes
+Room, version 6. Write a real `Migration` for schema changes (`MIGRATION_2_3` adds
+`games.activeHash`, `MIGRATION_3_4` adds `game_tracking`, `MIGRATION_4_5` adds `launch_rules`,
+`MIGRATION_5_6` adds `profiles.launcherId`): `fallbackToDestructiveMigration()` is still set for missing ones, but it wipes
 profiles and each device's active slots (slots themselves are rebuilt from the slot folder).
 `games(gameKey, activeSlotId, activeHash)`, `save_slots(id, gameKey, slotName, createdAt, lastModifiedAt, contentHash)`,
 `profiles(...)` — see `SaveSlotEntity.kt`.

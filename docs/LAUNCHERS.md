@@ -47,47 +47,92 @@ Notes:
 
 ## Adding a launcher integration (for contributors)
 
-An integration lets SaveSlots offer more for a particular launcher. It is a class implementing
-`LauncherIntegration` (`app/src/main/java/com/saveslots/launcher/LauncherIntegration.kt`),
-registered in `SaveSlotsApp.launchers`. Keep everything for your launcher in
-`launcher/<name>/`; the ES-DE one in `launcher/esde/` is the complete example.
+An integration lets SaveSlots offer more for a particular launcher: game names and cover art,
+writing SaveSlots' emulator entries into the launcher's config, and its own page in setup and step
+in the setup wizard. Keep everything for your launcher in `launcher/<name>/`; the ES-DE one in
+`launcher/esde/` is the complete example. Nothing outside your folder needs to change except
+registering it in `SaveSlotsApp`:
 
 ```kotlin
-interface LauncherIntegration {
+val myLauncher by lazy { MyLauncherIntegration(prefs.launcher("mylauncher")) }
+val launchers by lazy { Launchers(listOf<LauncherIntegration>(esde, myLauncher)) }
+```
+
+### The interface
+
+```kotlin
+interface LauncherIntegration {                     // launcher/LauncherIntegration.kt
     val id: String                                  // "mylauncher"
     val name: String                                // "My Launcher"
     suspend fun metadata(rom: File, system: String): GameInfo? = null   // name + cover art
     val config: LauncherConfig? get() = null        // write SaveSlots' entries into its config
-    val setup: LauncherSetup? get() = null          // its row + page in SaveSlots setup
+    val setup: LauncherSetup? get() = null          // its row, page and wizard step in setup
 }
 ```
 
-- **`id`** — also tells SaveSlots who launched a game: put `SS_LAUNCHER=<id>` in the launch options
-  your integration writes (ES-DE's commands include `%EXTRA_SS_LAUNCHER%=esde`). SaveSlots then asks
-  only your integration for that game's metadata. Launches without it (set up by hand) ask every
-  integration in order.
-- **`metadata`** — return the game's display name and cover image path from the launcher's own
-  metadata (gamelists, media folders, databases), or null if you don't know the game; SaveSlots
-  then shows the ROM's file name.
-- **`config`** (optional) — if the launcher has a config SaveSlots can write, implement
-  `isWritten()` and `write(profiles)`. `write` gets every profile; pick the ones that belong to your
-  launcher (profiles made by the launch wizard have `matchKind == "MANUAL"`).
-- **`setup`** (optional) — your launcher's part of SaveSlots setup:
+- **`id`**: stable; it also names your settings, your profiles and your launches. Put
+  `SS_LAUNCHER=<id>` in the launch options you write (ES-DE's commands include
+  `%EXTRA_SS_LAUNCHER%=esde`); SaveSlots then asks only you for that game's metadata. Launches
+  without it (set up by hand) ask every integration in order.
+- **`metadata`**: the game's display name and cover image path from the launcher's own data
+  (gamelists, media folders, databases), or null if you don't know the game (SaveSlots then shows
+  the ROM's file name). Called off the main thread.
+- **`config`** (optional): `isWritten()` and `write(profiles)`. `write` gets every profile; write
+  only yours (`launcherId == id`, see Profiles).
+- **`setup`** (optional): see below.
+
+### Setup: status row, page and wizard step
 
 ```kotlin
-interface LauncherSetup {
-    @Composable fun status(): LauncherStatus                  // the row's status line
-    @Composable fun Page(host: SetupHost, modifier: Modifier) // your page, below setup's title bar
+interface LauncherSetup {                           // launcher/LauncherSetup.kt
+    @Composable fun status(): LauncherStatus                   // one line about your state
+    @Composable fun Page(host: SetupHost, modifier: Modifier)  // your settings page
+    @Composable fun Wizard(host: SetupHost, modifier: Modifier, onDone: () -> Unit)  // default: Page + Done
 }
 ```
 
-  Setup lists every registered integration under **Launcher integrations**; your row shows
-  `status()` and opens `Page`. Setup draws the title bar and handles back (B); your page draws the
-  rest, including its own buttons. Keep its state in your own view model
-  (`viewModel<MyLauncherSetupViewModel>()` returns the same instance to `status` and `Page`).
-  `SetupHost` lends you the system folder picker and setup's message dialog. For a consistent look,
-  use setup's building blocks in `ui/SetupWidgets.kt` (`Section`, `FolderRow`, `RadioRow`, `Banner`,
-  `SaveFolderMenu`) and `focusRing()` on every focusable row so it works with a controller.
+Where they appear:
+
+| | Setup (app drawer) | Setup wizard (after installing, or "Run the setup wizard again") |
+|---|---|---|
+| `status()` | your row under **Launcher integrations** (`attention = true` shows it gold: something to do) | your row in the **Launchers** step |
+| `Page` | opened from your row | only through the default `Wizard` |
+| `Wizard` | | opened from your row in the Launchers step; call `onDone()` when finished |
+
+- SaveSlots draws the title bar and handles B: on your page and on your wizard's first screen B
+  goes back. A wizard with several screens handles B itself on the later ones (`BackHandler`;
+  yours takes precedence while composed).
+- Override `Wizard` when first-time setup differs from editing settings. The ES-DE one asks for
+  ES-DE's folders first, then shows its page with what an earlier install left behind already
+  ticked (its old `es_systems.xml` entries), and finishes on "Write ES-DE configuration". A wizard
+  should reuse what it finds (the launcher's config, your settings restored from SaveSlots' config
+  file) rather than ask again.
+- `SetupHost` lends the system folder picker (`pickFolder`) and setup's message dialog
+  (`showMessage(text, onDismiss)`, e.g. to finish once the user has read what was written).
+- Keep state in your own view model: `viewModel<MyLauncherSetupViewModel>()` returns the same
+  instance to `status`, `Page` and `Wizard` while setup (or the wizard) is open. Re-read your
+  settings when the wizard opens: it may just have restored them.
+- For a consistent look use the building blocks in `ui/SetupWidgets.kt` (`Section`, `FolderRow`,
+  `RadioRow`, `Banner`, `SaveFolderMenu`) and `focusRing()` on every focusable row, so everything
+  works with a controller; give the main button focus (`FocusRequester`) so A presses it.
+
+### Settings
+
+Take a `LauncherSettings` (`prefs.launcher(id)`) in your constructor and keep every setting of
+yours there (`string(key, default)` as a Flow, `get`, `set`). They're stored under your id and
+saved in SaveSlots' config file (`{SaveSlots folder}/config/saveslots.json`) with the rest of the
+setup, so they survive reinstalling and the wizard finds them restored. ES-DE keeps its folder and
+ROMs folder there (`dir`, `romDir`).
+
+### Profiles
+
+A profile (`ProfileEntity`) is one emulator for one system plus where it keeps saves; it's what a
+launch's `SS_PROFILE` names. Profiles you create carry `launcherId = id`, so your page, your
+status and `config.write` work with yours only (launch-wizard profiles have `launcherId = ""`).
+Prefix their ids with yours, `"mylauncher:nds/drastic"`, so they never collide with ES-DE's
+(`nds/drastic`). For the save location use `SaveLocationGuesser` and offer the change menu
+(`SaveFolderMenu`), as `EsDeSetupViewModel` does. Profiles are saved in the config file and
+restored with it.
 
 Guidelines:
 

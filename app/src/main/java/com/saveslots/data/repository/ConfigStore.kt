@@ -93,14 +93,17 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
         .put("sourceLabel", p.sourceLabel).put("command", p.command)
         .put("targetComponent", p.targetComponent).put("matchKind", p.matchKind)
         .put("definitionId", p.definitionId).put("layoutId", p.layoutId).put("baseDir", p.baseDir)
-        .put("enabledOptional", p.enabledOptional)
+        .put("enabledOptional", p.enabledOptional).put("launcherId", p.launcherId)
 
     private fun profileOf(j: JSONObject) = ProfileEntity(
         id = j.getString("id"), system = j.getString("system"), esdeLabel = j.getString("esdeLabel"),
         sourceLabel = j.getString("sourceLabel"), command = j.getString("command"),
         targetComponent = j.getString("targetComponent"), matchKind = j.getString("matchKind"),
         definitionId = j.getString("definitionId"), layoutId = j.getString("layoutId"),
-        baseDir = j.getString("baseDir"), enabledOptional = j.optString("enabledOptional")
+        baseDir = j.getString("baseDir"), enabledOptional = j.optString("enabledOptional"),
+        // Written before profiles had an owner: all but the launch wizard's were ES-DE's.
+        launcherId = if (j.has("launcherId")) j.getString("launcherId")
+            else if (j.getString("matchKind") == "MANUAL") "" else "esde"
     )
 
     private fun JSONArray?.objects(): List<JSONObject> =

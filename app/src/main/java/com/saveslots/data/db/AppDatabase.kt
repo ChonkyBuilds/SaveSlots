@@ -8,7 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [GameEntity::class, SaveSlotEntity::class, ProfileEntity::class, GameTrackingEntity::class,
         LaunchRuleEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -28,6 +28,14 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS `game_tracking` (`gameKey` TEXT NOT NULL, `json` TEXT NOT NULL, PRIMARY KEY(`gameKey`))")
+            }
+        }
+
+        /** 5 → 6: profiles.launcherId (which integration owns a profile; all but wizard ones were ES-DE's). */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE profiles ADD COLUMN launcherId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE profiles SET launcherId = 'esde' WHERE matchKind != 'MANUAL'")
             }
         }
 

@@ -2,14 +2,12 @@ package com.saveslots.launcher.esde
 
 import android.util.Xml
 import com.saveslots.data.model.GameInfo
-import com.saveslots.data.preferences.AppPreferences
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
 
-class EsDeMetadataReader(private val prefs: AppPreferences) {
+class EsDeMetadataReader(private val esdeDir: suspend () -> String) {
 
     /** Name and cover from ES-DE's gamelist / downloaded media, or null if ES-DE has neither. */
     suspend fun find(romFile: File, systemName: String?): GameInfo? =
@@ -27,7 +25,7 @@ class EsDeMetadataReader(private val prefs: AppPreferences) {
         }
 
     private suspend fun findCoverArt(romFile: File, romName: String, system: String?): String? {
-        val mediaRoot = "${prefs.esdeDir.first()}/downloaded_media"
+        val mediaRoot = "${esdeDir()}/downloaded_media"
 
         val candidates = buildList {
             if (system != null) {
@@ -45,7 +43,7 @@ class EsDeMetadataReader(private val prefs: AppPreferences) {
 
     private suspend fun readNameFromGamelist(romFile: File, system: String?): String? {
         if (system == null) return null
-        val gamelistPath = "${prefs.esdeDir.first()}/gamelists"
+        val gamelistPath = "${esdeDir()}/gamelists"
         val gamelistFile = File("$gamelistPath/$system/gamelist.xml")
         if (!gamelistFile.exists()) return null
 

@@ -245,11 +245,14 @@ private fun MigrateStep(s: SetupWizardState, onCheck: () -> Unit, onContinue: ()
 private fun LaunchersStep(s: SetupWizardState, onOpen: (String) -> Unit, onFinish: () -> Unit, modifier: Modifier) {
     val launchers = (LocalContext.current.applicationContext as SaveSlotsApp).launchers.all.filter { it.setup != null }
     StepLayout(modifier, buttons = {
-        PrimaryButton(if (s.doneLaunchers.isEmpty()) "Finish without a launcher" else "Finish", onClick = onFinish)
+        // Not "without a launcher": one may be set up already (restored, or on a re-run); its row says.
+        PrimaryButton("Finish", onClick = onFinish)
     }) {
         Body("How do you start your games? Pick your launcher to connect it to SaveSlots.")
         for (l in launchers) {
             val done = l.id in s.doneLaunchers
+            // The integration's own status line (e.g. on a re-run: what's set up already).
+            val status = l.setup!!.status()
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().focusRing().background(CardSurface, RoundedCornerShape(10.dp))
@@ -257,8 +260,11 @@ private fun LaunchersStep(s: SetupWizardState, onOpen: (String) -> Unit, onFinis
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(l.name, color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
-                    Text(if (done) "✓ Set up" else "Set up now", color = if (done) ActiveGreen else TextSecondary,
-                        style = MaterialTheme.typography.bodySmall)
+                    if (done) Text("✓ Set up", color = ActiveGreen, style = MaterialTheme.typography.bodySmall)
+                    if (status.text.isNotEmpty()) {
+                        Text(status.text, color = if (status.attention && !done) AccentGold else TextSecondary,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 Text("›", color = AccentCyan, style = MaterialTheme.typography.titleLarge)
             }

@@ -2,12 +2,10 @@ package com.saveslots.launcher.esde
 
 import com.saveslots.data.db.ProfileEntity
 import com.saveslots.data.model.GameInfo
-import com.saveslots.data.preferences.AppPreferences
-import com.saveslots.domain.MatchKind
 import com.saveslots.launcher.LauncherConfig
 import com.saveslots.launcher.LauncherIntegration
+import com.saveslots.launcher.LauncherSettings
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -17,7 +15,8 @@ import java.io.File
  * custom_systems. (Setup's emulator discovery reads ES-DE's bundled catalog, [EsDeCatalog].)
  */
 class EsDeIntegration(
-    private val prefs: AppPreferences,
+    /** ES-DE's folder and ROMs folder (AppPreferences.launcher("esde")). */
+    private val settings: LauncherSettings,
     /** ES-DE's bundled systems + find rules; throws if ES-DE isn't installed. */
     private val catalog: () -> EsDeCatalog
 ) : LauncherIntegration {
@@ -25,7 +24,7 @@ class EsDeIntegration(
     override val id = EsDeConfigWriter.LAUNCHER_ID
     override val name = "ES-DE"
 
-    private val metadataReader = EsDeMetadataReader(prefs)
+    private val metadataReader = EsDeMetadataReader { esdeDir().path }
     private val configWriter = EsDeConfigWriter()
 
     override suspend fun metadata(rom: File, system: String): GameInfo? = metadataReader.find(rom, system)
@@ -34,8 +33,7 @@ class EsDeIntegration(
         override suspend fun isWritten() = withContext(Dispatchers.IO) { configWriter.isWritten(esdeDir()) }
 
         override suspend fun write(profiles: List<ProfileEntity>): String {
-            // Launch-wizard profiles belong to other launchers, not ES-DE.
-            val mine = profiles.filter { it.matchKind != MatchKind.MANUAL.name }
+            val mine = profiles.filter { it.launcherId == id }
             val result = withContext(Dispatchers.IO) { configWriter.write(esdeDir(), catalog(), mine) }
             return buildString {
                 append("Wrote ${result.commands} emulator option(s) for ${result.systems} system(s) to ${result.systemsFile.parent}. ")
@@ -53,5 +51,15 @@ class EsDeIntegration(
     /** Profile ids in the config SaveSlots wrote into the ES-DE folder (empty if none). */
     suspend fun writtenProfileIds() = withContext(Dispatchers.IO) { configWriter.writtenProfileIds(esdeDir()) }
 
-    private suspend fun esdeDir() = File(prefs.esdeDir.first())
+    suspend fun esdeDir() = File(settings.get(KEY_DIR, DEFAULT_DIR))
+    suspend fun romDir() = File(settings.get(KEY_ROM_DIR, DEFAULT_ROM_DIR))
+    suspend fun setEsdeDir(path: String) = settings.set(KEY_DIR, path)
+    suspend fun setRomDir(path: String) = settings.set(KEY_ROM_DIR, path)
+
+    companion object {
+        private const val KEY_DIR = "dir"
+        private const val KEY_ROM_DIR = "romDir"
+        const val DEFAULT_DIR = "/storage/emulated/0/ES-DE"
+        const val DEFAULT_ROM_DIR = "/storage/emulated/0/ROMs"
+    }
 }

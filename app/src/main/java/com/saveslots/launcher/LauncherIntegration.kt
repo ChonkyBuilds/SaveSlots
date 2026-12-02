@@ -9,9 +9,11 @@ import java.io.File
  *
  * SaveSlots works with any launcher through [LaunchContract] alone. An integration adds what a
  * particular launcher can offer on top: the game's name and cover art from the launcher's own
- * metadata, writing SaveSlots' emulator entries into the launcher's config, and its own page in
- * setup ([LauncherSetup]). Integrations are registered in `SaveSlotsApp.launchers` (like Qt's
- * Q_IMPORT_PLUGIN for static plugins).
+ * metadata, writing SaveSlots' emulator entries into the launcher's config, and its own row and
+ * page in setup and step in the setup wizard ([LauncherSetup]). Its settings live in its own
+ * [LauncherSettings], and the profiles it makes carry its [LauncherIntegration.id]
+ * (ProfileEntity.launcherId); both are saved in SaveSlots' config file. Integrations are
+ * registered in `SaveSlotsApp.launchers`.
  *
  * ES-DE ([com.saveslots.launcher.esde.EsDeIntegration]) is the built-in one; all of its setup
  * (emulator discovery from ES-DE's catalog, profiles, writing its config) lives in launcher/esde.
@@ -44,7 +46,10 @@ interface LauncherConfig {
     /** Whether the current config already has SaveSlots' entries. */
     suspend fun isWritten(): Boolean
 
-    /** Writes an entry per profile; returns a message for the user (what was done, what next). */
+    /**
+     * Writes an entry per profile of this launcher ([profiles] has all of them: take those whose
+     * launcherId is the integration's id); returns a message for the user (what was done, what next).
+     */
     suspend fun write(profiles: List<ProfileEntity>): String
 }
 

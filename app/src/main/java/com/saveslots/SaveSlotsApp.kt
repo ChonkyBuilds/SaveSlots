@@ -34,7 +34,8 @@ class SaveSlotsApp : Application() {
 
     val database by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "saveslots.db")
-            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
+            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6)
             .fallbackToDestructiveMigration()   // pre-release: schema changes wipe the DB
             .build()
     }
@@ -54,7 +55,7 @@ class SaveSlotsApp : Application() {
     val esdeCatalog: EsDeCatalog by lazy { EsDeCatalog.load(this) }
 
     /** The built-in launcher integration (setup writes its config). */
-    val esde by lazy { EsDeIntegration(prefs) { esdeCatalog } }
+    val esde by lazy { EsDeIntegration(prefs.launcher("esde")) { esdeCatalog } }
 
     /** Every launcher integration, asked in order (docs/LAUNCHERS.md). Add new ones here. */
     val launchers by lazy { Launchers(listOf<LauncherIntegration>(esde)) }

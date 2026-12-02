@@ -64,7 +64,6 @@ data class OptionalUi(val index: Int, val label: String, val enabled: Boolean)
 class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
 
     private val c = app as SaveSlotsApp
-    private val prefs = c.prefs
 
     private val _state = MutableStateFlow(EsDeSetupState())
     val state: StateFlow<EsDeSetupState> = _state.asStateFlow()
@@ -90,8 +89,8 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun reload() {
         _state.update { it.copy(loading = true) }
-        val esdeDir = prefs.esdeDir.first()
-        val romDir = prefs.romDir.first()
+        val esdeDir = c.esde.esdeDir().path
+        val romDir = c.esde.romDir().path
         val problem = withContext(Dispatchers.IO) {
             val cat = runCatching { c.esdeCatalog }.getOrElse {
                 Log.e(TAG, "Reading ES-DE failed", it)
@@ -117,11 +116,11 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         _state.update { it.copy(loading = false, esdeDir = esdeDir, romDir = romDir, problem = problem) }
-        c.profiles.allNow().forEach(::refreshDetection)
+        c.profiles.allNow().filter { it.launcherId == MINE }.forEach(::refreshDetection)
         // The config is written into the ES-DE folder; if it isn't there (folder changed, or ES-DE
         // reinstalled), ES-DE won't offer our emulators until it's written again. Config written by
         // an older SaveSlots lacks the launcher extra: rewriting it is due too.
-        val hasProfiles = c.profiles.allNow().any { it.matchKind != MatchKind.MANUAL.name }
+        val hasProfiles = c.profiles.allNow().any { it.launcherId == MINE }
         val written = c.esde.config.isWritten()
         val outdated = written && !c.esde.configIsCurrent()
         _state.update { it.copy(configMissing = hasProfiles && !written, needsWrite = it.needsWrite || outdated) }
@@ -137,12 +136,12 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
     /** Merge detected candidates with saved profiles into the per-system UI model. */
     private suspend fun rebuild() {
         val cat = catalog ?: return
-        val profiles = c.profiles.allNow().associateBy { it.id }
+        val profiles = c.profiles.allNow().filter { it.launcherId == MINE }.associateBy { it.id }
         val systems = cat.systems.filter { it.name in roms }.mapNotNull { sys ->
             val cands = candidates[sys.name].orEmpty()
-            // Launch-wizard profiles (other launchers) aren't ES-DE's.
+            // Profiles of other launchers (incl. the launch wizard's) aren't ES-DE's.
             val extra = profiles.values.filter { p ->
-                p.system == sys.name && p.matchKind != MatchKind.MANUAL.name && cands.none { it.profileId == p.id }
+                p.system == sys.name && p.launcherId == MINE && cands.none { it.profileId == p.id }
             }
             val options = cands.map { cand -> option(cand, profiles[cand.profileId]) } +
                 extra.map { option(null, it) }
@@ -214,7 +213,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
                 id = cand.profileId, system = cand.system, esdeLabel = cand.esdeLabel,
                 sourceLabel = cand.sourceLabel, command = cand.command,
                 targetComponent = cand.component.flattenToString(), matchKind = cand.match.name,
-                definitionId = def.id, layoutId = def.layouts.first().id, baseDir = ""
+                definitionId = def.id, layoutId = def.layouts.first().id, baseDir = "", launcherId = MINE
             ), cand.defaultBase))
         }
         _state.update { it.copy(needsWrite = true) }
@@ -264,7 +263,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
         save(guessed(def, ProfileEntity(
             id = cand.profileId, system = system, esdeLabel = cand.esdeLabel, sourceLabel = cand.sourceLabel,
             command = cand.command, targetComponent = cand.component.flattenToString(), matchKind = cand.match.name,
-            definitionId = def.id, layoutId = def.layouts.first().id, baseDir = ""
+            definitionId = def.id, layoutId = def.layouts.first().id, baseDir = "", launcherId = MINE
         )))
         _state.update { it.copy(needsWrite = true) }
         message("Added ${cand.appLabel} to ${sys.fullName} as ${cand.esdeLabel} (${cand.match.name.lowercase()} match).")
@@ -298,7 +297,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
                 id = cand.profileId, system = cand.system, esdeLabel = cand.esdeLabel,
                 sourceLabel = cand.sourceLabel, command = cand.command,
                 targetComponent = cand.component.flattenToString(), matchKind = cand.match.name,
-                definitionId = def.id, layoutId = def.layouts.first().id, baseDir = ""
+                definitionId = def.id, layoutId = def.layouts.first().id, baseDir = "", launcherId = MINE
             ), cand.defaultBase))
             adopted += id
         }
@@ -351,13 +350,13 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
     // ---- folders and writing ------------------------------------------------------------------
 
     fun setEsdeDir(path: String) = viewModelScope.launch {
-        prefs.setEsdeDir(path)
+        c.esde.setEsdeDir(path)
         reload()
         if (_state.value.problem == null && _state.value.configMissing)
             message("ES-DE in this folder doesn't know SaveSlots yet. Press \"Write ES-DE configuration\", then restart ES-DE.")
     }
 
-    fun setRomDir(path: String) = viewModelScope.launch { prefs.setRomDir(path); reload() }
+    fun setRomDir(path: String) = viewModelScope.launch { c.esde.setRomDir(path); reload() }
 
     /**
      * Writes the profiles into ES-DE's config. [onWritten] gets the result message after it
@@ -380,5 +379,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "SaveSlots"
+        /** The launcher id ES-DE's profiles carry. */
+        const val MINE = EsDeConfigWriter.LAUNCHER_ID
     }
 }
