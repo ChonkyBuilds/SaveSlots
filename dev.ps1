@@ -28,6 +28,15 @@ $Adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 function Adb { & $Adb @args; if ($LASTEXITCODE -ne 0) { throw "adb $args failed ($LASTEXITCODE)" } }
 
 function Build   { & "$PSScriptRoot\gradlew.bat" assembleDebug; if ($LASTEXITCODE -ne 0) { throw "build failed" } }
+# Signed release APK, copied to the Desktop. Signing reads ~/.saveslots-signing/keystore.properties
+# (see app/build.gradle.kts); without it the APK is unsigned and won't install.
+function Release {
+    & "$PSScriptRoot\gradlew.bat" assembleRelease; if ($LASTEXITCODE -ne 0) { throw "release build failed" }
+    $apk = Join-Path $PSScriptRoot "app/build/outputs/apk/release/app-release.apk"
+    $out = Join-Path ([Environment]::GetFolderPath("Desktop")) "SaveSlots-release.apk"
+    Copy-Item $apk $out -Force
+    Write-Host "Release APK: $out"
+}
 function Install { & "$PSScriptRoot\gradlew.bat" installDebug;  if ($LASTEXITCODE -ne 0) { throw "install failed" } }
 
 # MANAGE_EXTERNAL_STORAGE is an AppOps permission, not a runtime one, so `pm grant` can't set it.
@@ -85,6 +94,7 @@ switch ($Command) {
     "connect" { Adb connect $Arg1; Adb devices -l }
     "devices" { Adb devices -l }
     "build"   { Build }
+    "release" { Release }
     "install" { Install; Grant }
     "grant"   { Grant }
     "fixture" { Fixture }
@@ -110,6 +120,7 @@ Usage: .\dev.ps1 <command> [args] [-Rom <path>] [-Profile <system/slug>]
   connect <ip:port>       Connect to paired device (port changes on reconnect)
   devices                 List connected devices
   build                   Compile debug APK only
+  release                 Build the signed release APK and copy it to the Desktop
   install                 Build + install + grant storage permission
   run                     install + launch (the main edit->test loop)
   launch                  Simulate ES-DE launching a game through a saveslots_* profile
