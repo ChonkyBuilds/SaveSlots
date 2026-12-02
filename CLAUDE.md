@@ -93,10 +93,11 @@ app/src/main/
   RetroArch's core/config). MANUAL profiles are never written to ES-DE nor listed under it. Game
   menu → "Change emulator setup" re-runs it (launches without a profile only). The ROM file is
   never part of a save (`LiveEntry.rom`), even if a pattern or tracked folder includes it.
-- **Setup wizard + config file.** The SaveSlots folder (`root`, default `/storage/emulated/0/SaveSlots`,
-  a DataStore pref) holds `config/saveslots.json` (profiles, launch rules, per-game tracking, the
-  portable settings incl. the slot folder: `ConfigStore`), `emulators/` (user save definitions) and
-  by default `saves/`. Only `saves/` is meant to be shared/synced; the rest is this device's setup.
+- **Setup wizard + config file.** The SaveSlots folder (`root_dir`, default `/storage/emulated/0/SaveSlots`,
+  the only folder setting SaveSlots has for itself) holds `saves/` (the slots, always there),
+  `config/saveslots.json` (profiles, launch rules, per-game tracking, portable settings:
+  `ConfigStore`) and `emulators/` (user save definitions). Only `saves/` is meant to be
+  shared/synced; the rest is this device's setup.
   The DB + DataStore are the working copy: once setup is done, `SaveSlotsApp` writes the config 1 s
   after any change (never before: an empty fresh DB must not overwrite it). Uninstalling wipes the
   DB and DataStore, so the `setup_done` flag (DataStore) is gone and the wizard always runs after
@@ -195,8 +196,8 @@ app/src/main/
   that Settings → Usage access sets.
 
 ### Slot storage layout
-A user-visible folder (default `/storage/emulated/0/SaveSlots/saves`, changeable in setup), so slots
-survive uninstalling and can be backed up or synced:
+`saves` in the SaveSlots folder (default `/storage/emulated/0/SaveSlots/saves`; the SaveSlots folder is
+changeable in setup), so slots survive uninstalling and can be backed up or synced:
 ```
 {root}/.nomedia
 {root}/{system}/{romFile}/{slotId}/slot.json             id, name, createdAt, savedAt, hash
@@ -214,13 +215,20 @@ Every change writes the folder first, then the DB. If the root can't be used, th
 error and changes nothing. The old private layout (`filesDir/games/{gameKey}/slots/{id}/...`) is
 moved over once, then deleted. `SlotStore.lock` serializes all slot file work.
 
-Changing folders in setup. The SaveSlots folder itself changes only in the setup wizard. ES-DE, ROMs and each emulator's save folder say where *other* apps keep
+Slots used to have a folder setting of their own (`slots_dir`); a DataStore migration turns it into
+the SaveSlots folder (a folder named `saves` → its parent), and slots lying directly in the SaveSlots
+folder (`{system}/{rom}/{slot}` outside `saves`, `config`, `emulators`) are moved into `saves` by
+renaming, merged down to single slots (`SlotStore.adoptLooseSlots`: at app start, before slot work,
+and when the wizard confirms a folder).
+
+Changing folders in setup. ES-DE, ROMs and each emulator's save folder say where *other* apps keep
 data: changing them only changes where SaveSlots looks (nothing is moved). The ES-DE config lives in
 the ES-DE folder, so setup checks it's there (`EsDeConfigWriter.isWritten`) and turns the Write
 button gold if not. Slots are keyed by system + ROM file name, so a new ROMs folder keeps them. The
-slot folder is SaveSlots' own data: current folder empty → just switch; it has slots → ask "move them
-there" / "start empty there" (target empty) or "use the slots there" (target has slots; never
-merged). After switching, an active slot that isn't in the new folder is dropped; the next backup
+SaveSlots folder is SaveSlots' own data: current folder empty → just switch; else ask "move everything
+there" / "start with no save slots there" (target without slots or config), or "use that folder"
+(target has slots and/or a config, whose setup then replaces the current one; never merged; the
+autosave is paused meanwhile, `SaveSlotsApp.configPaused`). After switching, an active slot that isn't in the new folder is dropped; the next backup
 makes a slot with identical content active, else stores a "Recovered" slot, so nothing is
 overwritten. An open picker re-syncs when the folder changes.
 

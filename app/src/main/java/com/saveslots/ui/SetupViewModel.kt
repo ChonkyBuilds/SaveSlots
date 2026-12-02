@@ -20,11 +20,10 @@ import java.io.File
  * by the launch-wizard rules listed here.
  */
 data class SetupUiState(
-    val slotsDir: String = "",
     val rootDir: String = "",
     val launchDelayMs: Int = 0,
     val message: String? = null,
-    val slotsFolderChoice: SlotStore.RootChange? = null,  // asking how to change the slot folder
+    val folderChoice: SlotStore.HomeChange? = null,       // asking how to change the SaveSlots folder
     val rules: List<LaunchRuleUi> = emptyList()           // other launchers: launch-wizard setups
 )
 
@@ -41,8 +40,7 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            _state.update { it.copy(slotsDir = prefs.slotsDir.first(), launchDelayMs = prefs.launchDelayMs.first(),
-                rootDir = prefs.rootDir.first()) }
+            _state.update { it.copy(launchDelayMs = prefs.launchDelayMs.first(), rootDir = prefs.rootDir.first()) }
         }
         combine(c.launchRules.all(), c.profiles.all()) { rules, profiles ->
             val byId = profiles.associateBy { it.id }
@@ -60,45 +58,57 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * The current folder has no slots: just switch. Otherwise ask ([SetupUiState.slotsFolderChoice]):
-     * move them there or start empty there (new folder empty), or use the slots already there.
+     * A new SaveSlots folder (slots go in its `saves`). The current one is empty: just switch.
+     * Otherwise ask ([SetupUiState.folderChoice]): use the SaveSlots folder that's there already,
+     * or (new folder without slots) move everything there or start empty there.
      */
-    fun setSlotsDir(path: String) = viewModelScope.launch {
-        val change = runCatching { withContext(Dispatchers.IO) { c.slotStore.checkNewRoot(File(path)) } }
-            .getOrElse { e -> return@launch message("Could not change the save slot folder: ${e.message}") }
+    fun setRootDir(path: String) = viewModelScope.launch {
+        val change = runCatching {
+            withContext(Dispatchers.IO) { c.slotStore.checkNewHome(File(path)) { c.config.file(it).isFile } }
+        }.getOrElse { e -> return@launch message("Could not change the SaveSlots folder: ${e.message}") }
             ?: return@launch
-        if (change.currentHasSlots) _state.update { it.copy(slotsFolderChoice = change) }
-        else switchSlotsFolder(change)
+        if (change.currentHasContent || change.targetHasSlots || change.targetHasConfig)
+            _state.update { it.copy(folderChoice = change) }
+        else switchFolder(change)
     }
 
-    fun cancelSlotsFolderChoice() = _state.update { it.copy(slotsFolderChoice = null) }
+    fun cancelFolderChoice() = _state.update { it.copy(folderChoice = null) }
 
-    /** Copy the slots to the chosen folder and use it; the old folder is removed. */
-    fun moveSlotsFolder() = changeSlotsFolder("Moved your save slots to") { store, change -> store.moveRoot(change.target) }
+    /** Copy everything to the chosen folder and use it; the old folder is removed. */
+    fun moveFolder() = changeFolder("Moved the SaveSlots folder to") { store, change -> store.moveHome(change.target) }
 
-    /** Use the chosen folder as it is; the old folder is left untouched. */
-    fun switchSlotsFolder(change: SlotStore.RootChange? = _state.value.slotsFolderChoice) {
+    /**
+     * Use the chosen folder as it is (the old one is left untouched). A SaveSlots folder with a
+     * saved setup brings that setup along: it replaces the current one.
+     */
+    fun switchFolder(change: SlotStore.HomeChange? = _state.value.folderChoice) {
         change ?: return
-        val verb = if (change.targetHasSlots) "Now using the save slots in" else "Save slots will now be stored in"
-        changeSlotsFolder(verb, change) { store, ch -> store.switchRoot(ch.target) }
+        val verb = if (change.targetHasSlots || change.targetHasConfig) "Now using the SaveSlots folder"
+            else "SaveSlots now keeps its files and save slots in"
+        changeFolder(verb, change) { store, ch ->
+            store.switchHome(ch.target)
+            if (ch.targetHasConfig) c.config.restore(ch.target)
+        }
     }
 
-    private fun changeSlotsFolder(
+    private fun changeFolder(
         done: String,
-        change: SlotStore.RootChange? = _state.value.slotsFolderChoice,
-        action: suspend (SlotStore, SlotStore.RootChange) -> Unit
+        change: SlotStore.HomeChange? = _state.value.folderChoice,
+        action: suspend (SlotStore, SlotStore.HomeChange) -> Unit
     ) {
         change ?: return
-        _state.update { it.copy(slotsFolderChoice = null) }
+        _state.update { it.copy(folderChoice = null) }
         viewModelScope.launch {
             val store = c.slotStore
+            c.configPaused.value = true   // the setup may be replaced: save it once it's done
             runCatching { withContext(Dispatchers.IO) { store.lock.withLock { action(store, change) } } }
-                .onSuccess { message("$done ${change.target.path}.") }
+                .onSuccess { message("$done ${change.target.path}. Save slots are in its \"saves\" folder.") }
                 .onFailure { e ->
-                    Log.e(TAG, "Changing the slot folder failed", e)
-                    message("Could not change the save slot folder: ${e.message}")
+                    Log.e(TAG, "Changing the SaveSlots folder failed", e)
+                    message("Could not change the SaveSlots folder: ${e.message}")
                 }
-            _state.update { it.copy(slotsDir = prefs.slotsDir.first()) }
+            c.configPaused.value = false
+            _state.update { it.copy(rootDir = prefs.rootDir.first(), launchDelayMs = prefs.launchDelayMs.first()) }
         }
     }
 

@@ -117,15 +117,19 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
             ) {
                 item {
                     Section("General") {
-                        // Slots live here, not inside the app, so they survive uninstalling and can be
-                        // backed up or synced. Changing it moves the existing slots along.
-                        FolderRow("Save slots folder", state.slotsDir) { pickFolder(vm::setSlotsDir) }
+                        // SaveSlots' own folder, outside the app so it survives uninstalling: save
+                        // slots (saves, which can be synced), the setup (config), emulator definitions.
+                        FolderRow("SaveSlots folder", state.rootDir) { pickFolder(vm::setRootDir) }
+                        Text(
+                            "Save slots are kept in ${state.rootDir}/saves; only that folder is meant to be " +
+                                "synced between devices.",
+                            style = MaterialTheme.typography.bodySmall, color = TextSecondary
+                        )
                         DelayStepper(state.launchDelayMs, vm::setLaunchDelay)
                         RunningCheckStatus()
-                        // SaveSlots' own folder (config, emulator definitions) is chosen there.
                         IntegrationRow(
                             "Run the setup wizard again",
-                            "SaveSlots folder: ${state.rootDir}",
+                            "Permissions, SaveSlots folder and launchers, step by step",
                             attention = false,
                             onOpen = vm::rerunWizard
                         )
@@ -208,31 +212,37 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
             modifier = Modifier.navigationBarsPadding().padding(top = 8.dp, bottom = 12.dp))
     }
 
-    // Changing the slot folder while the current one has slots: move them, or start empty / use
-    // what's already in the new folder (leaving the current one untouched).
-    state.slotsFolderChoice?.let { change ->
-        val (text, options) = if (change.targetHasSlots)
-            "${change.target.path} already contains save slots. Use those instead of your current " +
-                "ones? Your current folder (${state.slotsDir}) is left as it is." to
-                listOf("Use the slots in the new folder" to TextPrimary, "Cancel" to TextSecondary)
+    // Changing the SaveSlots folder: use the SaveSlots folder that's there, or move everything /
+    // start empty there (the current folder is left as it is unless moved).
+    state.folderChoice?.let { change ->
+        val existing = change.targetHasSlots || change.targetHasConfig
+        val (text, options) = if (existing)
+            "${change.target.path} is a SaveSlots folder already (" +
+                listOfNotNull("save slots".takeIf { change.targetHasSlots }, "a saved setup".takeIf { change.targetHasConfig })
+                    .joinToString(" and ") +
+                "). Use it instead of your current one?" +
+                (if (change.targetHasConfig) " Its setup replaces the current one." else "") +
+                " Your current folder (${state.rootDir}) is left as it is." to
+                listOf("Use that folder" to TextPrimary, "Cancel" to TextSecondary)
         else
-            "Your save slots are in ${state.slotsDir}. What should happen when switching to ${change.target.path}?" to
-                listOf("Move my slots there" to TextPrimary,
-                    "Start empty there (keep the current folder as it is)" to TextPrimary,
+            "SaveSlots keeps your save slots, setup and emulator definitions in ${state.rootDir}. " +
+                "What should happen when switching to ${change.target.path}?" to
+                listOf("Move everything there" to TextPrimary,
+                    "Start with no save slots there (keep the current folder as it is)" to TextPrimary,
                     "Cancel" to TextSecondary)
         PadChoiceDialog(
-            title = "Change save slots folder",
+            title = "Change SaveSlots folder",
             text = text,
             options = options,
             onPick = { i ->
                 when {
-                    change.targetHasSlots && i == 0 -> vm.switchSlotsFolder()
-                    !change.targetHasSlots && i == 0 -> vm.moveSlotsFolder()
-                    !change.targetHasSlots && i == 1 -> vm.switchSlotsFolder()
-                    else -> vm.cancelSlotsFolderChoice()
+                    existing && i == 0 -> vm.switchFolder()
+                    !existing && i == 0 -> vm.moveFolder()
+                    !existing && i == 1 -> vm.switchFolder()
+                    else -> vm.cancelFolderChoice()
                 }
             },
-            onDismiss = vm::cancelSlotsFolderChoice
+            onDismiss = vm::cancelFolderChoice
         )
     }
     state.message?.let { msg ->

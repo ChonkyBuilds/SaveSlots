@@ -134,8 +134,8 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
 
             if (synced) backUpOnOpen()
 
-            // Setup (reachable from here) can switch to another slot folder: rebuild from that one.
-            container.prefs.slotsDir.distinctUntilChanged().drop(1)
+            // Setup (reachable from here) can switch to another SaveSlots folder: rebuild from that one.
+            container.prefs.rootDir.distinctUntilChanged().drop(1)
                 .onEach { if (syncFromFolder()) backUpOnOpen() }
                 .launchIn(viewModelScope)
         }

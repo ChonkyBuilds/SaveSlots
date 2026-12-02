@@ -230,8 +230,7 @@ private fun MigrateStep(s: SetupWizardState, onCheck: () -> Unit, onContinue: ()
         }
         Body(
             "Moving from another device or restoring a backup? Copy the \"saves\" folder from there into " +
-                "${File(s.slotsDir).parent ?: s.root} now, with a file manager or from a PC " +
-                "(adb push), then press Check again."
+                "${s.root} now, with a file manager or from a PC (adb push), then press Check again."
         )
         Body(
             "Copy only the saves folder: it can be shared and synced between devices. The rest of the " +

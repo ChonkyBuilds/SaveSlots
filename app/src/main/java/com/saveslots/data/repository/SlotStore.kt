@@ -19,9 +19,10 @@ import java.io.IOException
 import java.security.SecureRandom
 
 /**
- * Save slots, stored in a user-visible folder ([root]) that is the source of truth for the
- * slots themselves; the Room database indexes it, rebuilt per game by [sync]. So slots survive
- * uninstalling, and the folder can be backed up, moved, or synced between devices.
+ * Save slots, stored in a user-visible folder ([root] = `{SaveSlots folder}/saves`) that is the
+ * source of truth for the slots themselves; the Room database indexes it, rebuilt per game by
+ * [sync]. So slots survive uninstalling, and the folder can be backed up, moved, or synced between
+ * devices (only `saves`: the rest of the SaveSlots folder, [home], is this device's setup).
  *
  * ```
  * {root}/{system}/{romFile}/{slotId}/slot.json  name, createdAt, savedAt, hash
@@ -40,8 +41,14 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
     val lock = Mutex()
     private val random = SecureRandom()
 
-    /** Read on every use, so a folder changed in setup applies everywhere at once. */
-    suspend fun root() = File(prefs.slotsDir.first())
+    /** The SaveSlots folder. Read on every use, so a folder changed in setup applies everywhere at once. */
+    suspend fun home() = File(prefs.rootDir.first())
+
+    /** The slot folder: always `saves` inside the SaveSlots folder. */
+    suspend fun root() = File(home(), SAVES_DIR)
+
+    /** [adoptLooseSlots] has run for this folder (once per process and folder). */
+    @Volatile private var adoptedIn: File? = null
 
     fun slotsForGame(gameKey: String): Flow<List<SaveSlotEntity>> = dao.slotsForGame(gameKey)
     fun gameFlow(gameKey: String): Flow<GameEntity?> = dao.gameFlow(gameKey)
@@ -205,32 +212,43 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
         Log.e(TAG, "Moved slots from $legacy to ${root()}")
     }
 
-    /** What changing the slot folder to a new one would involve; see [checkNewRoot]. */
-    data class RootChange(val target: File, val currentHasSlots: Boolean, val targetHasSlots: Boolean)
+    /**
+     * What changing the SaveSlots folder to [target] would involve; see [checkNewHome].
+     * [currentHasContent]: the current folder holds anything (slots, setup, definitions).
+     * [targetHasSlots] / [targetHasConfig]: [target] is a SaveSlots folder already.
+     */
+    data class HomeChange(
+        val target: File,
+        val currentHasContent: Boolean,
+        val targetHasSlots: Boolean,
+        val targetHasConfig: Boolean
+    )
 
-    /** Null if [to] is the current folder. Throws if one folder is inside the other. */
-    suspend fun checkNewRoot(to: File): RootChange? {
-        val src = root().canonicalFile
+    /** Null if [to] is the current SaveSlots folder. Throws if one folder is inside the other. */
+    suspend fun checkNewHome(to: File, hasConfig: (File) -> Boolean): HomeChange? {
+        val src = home().canonicalFile
         val dst = to.canonicalFile
         if (src == dst) return null
         if (dst.path.startsWith(src.path + File.separator) || src.path.startsWith(dst.path + File.separator))
             throw IOException("The new folder can't be inside the current one, or the other way round.")
-        return RootChange(dst, hasSlots(src), hasSlots(dst))
+        val content = src.listFiles { f -> f.name != NOMEDIA }?.isNotEmpty() == true
+        return HomeChange(dst, content, countGames(dst) > 0, hasConfig(dst))
     }
 
     /**
-     * Move the slots to [to] (which must hold none) and use it: copies, checks every file
-     * arrived, switches, then deletes the old folder. Call holding [lock].
+     * Move the whole SaveSlots folder (slots, setup, definitions) to [to] (which must hold no
+     * slots) and use it: copies, checks every file arrived, switches, then deletes the old
+     * folder. Call holding [lock].
      */
-    suspend fun moveRoot(to: File) {
-        val src = root().canonicalFile
+    suspend fun moveHome(to: File) {
+        val src = home().canonicalFile
         val dst = to.canonicalFile
-        if (hasSlots(dst)) throw IOException("$dst already contains save slots.")
+        if (countGames(dst) > 0) throw IOException("$dst already contains save slots.")
         copyTreeDurably(src, dst)
-        if (treeSummary(src) != treeSummary(dst)) throw IOException("Copying the save slots to $dst failed; nothing was changed.")
-        prefs.setSlotsDir(dst.path)
+        if (treeSummary(src) != treeSummary(dst)) throw IOException("Copying to $dst failed; nothing was changed.")
+        prefs.setRootDir(dst.path)
         src.deleteRecursively()
-        Log.e(TAG, "Moved slots to $dst")
+        Log.e(TAG, "Moved the SaveSlots folder to $dst")
     }
 
     /**
@@ -239,18 +257,23 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
      * isn't in [to]. Then the next backup makes a slot with identical content active, or stores
      * the emulator's save in a new "Recovered" slot.
      */
-    suspend fun switchRoot(to: File) {
+    suspend fun switchHome(to: File) {
         val dst = to.canonicalFile
         if (!dst.isDirectory && !dst.mkdirs()) throw IOException("Can't create $dst")
-        prefs.setSlotsDir(dst.path)
-        Log.e(TAG, "Switched slot folder to $dst")
+        prefs.setRootDir(dst.path)
+        Log.e(TAG, "Switched the SaveSlots folder to $dst")
     }
 
     private suspend fun ensureRoot() {
+        val home = home()
+        if (adoptedIn != home) {
+            adoptLooseSlots(home)
+            adoptedIn = home
+        }
         val root = root()
         if (!root.isDirectory && !root.mkdirs()) throw IOException("Can't create the save slot folder $root")
         if (!root.canWrite()) throw IOException("Can't write to the save slot folder $root")
-        File(root, ".nomedia").let { if (!it.exists()) it.createNewFile() }   // keep media apps out
+        File(root, NOMEDIA).let { if (!it.exists()) it.createNewFile() }   // keep media apps out
     }
 
     private suspend fun writeSlotMeta(slot: SaveSlotEntity) = writeJson(
@@ -280,13 +303,63 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
         private const val TAG = "SaveSlots"
         const val SLOT_META = "slot.json"
         const val SAVE_DIR = "save"
+        /** The slot folder inside the SaveSlots folder. */
+        const val SAVES_DIR = "saves"
+        private const val NOMEDIA = ".nomedia"
+        /** SaveSlots' own folders next to `saves`; never taken for a system's slots. */
+        private val OWN_DIRS = setOf(SAVES_DIR, "config", "emulators")
         /** Kept the active slot in the shared folder; deleted on sync. */
         private const val LEGACY_GAME_META = "game.json"
 
         /** Ids up to this came from a per-device counter and are replaced by random ones. */
         private const val LEGACY_MAX_ID = 1_000_000_000L
 
-        private fun hasSlots(dir: File) = dir.listFiles { f -> f.isDirectory }?.isNotEmpty() == true
+        /** Whether [dir] looks like one system's slots: game folders holding slot folders. */
+        private fun isSystemSlots(dir: File) = dir.listFiles { f -> f.isDirectory }.orEmpty().any { game ->
+            game.listFiles { f -> f.isDirectory }.orEmpty().any { slot ->
+                File(slot, SLOT_META).isFile || File(slot, SAVE_DIR).isDirectory
+            }
+        }
+
+        /** System folders of slots lying directly in the SaveSlots folder (from when it was the slot folder). */
+        private fun looseSystems(home: File) =
+            home.listFiles { f -> f.isDirectory && f.name !in OWN_DIRS && isSystemSlots(f) }.orEmpty().toList()
+
+        /** Games with slots in the SaveSlots folder [home] (in `saves`, or still loose). */
+        fun countGames(home: File): Int {
+            fun games(sys: File) = sys.listFiles { f -> f.isDirectory }?.size ?: 0
+            val saved = File(home, SAVES_DIR).listFiles { f -> f.isDirectory }.orEmpty().sumOf(::games)
+            return saved + looseSystems(home).sumOf(::games)
+        }
+
+        /**
+         * Slots that lie directly in the SaveSlots folder [home] (it used to be the slot folder)
+         * move into `saves`, by renaming folders: nothing is copied. Merged down to single slots
+         * where `saves` has the system or game already (slot ids are random, so they don't clash;
+         * a slot that somehow exists in both is left where it is and logged). Call holding [lock].
+         */
+        fun adoptLooseSlots(home: File) {
+            val saves = File(home, SAVES_DIR)
+            for (sys in looseSystems(home)) {
+                saves.mkdirs()
+                moveMerging(sys, File(saves, sys.name), levels = 2)
+            }
+        }
+
+        /**
+         * Moves [src] to [dst] by renaming; if [dst] exists, moves [src]'s folders into it the same
+         * way, [levels] deep (system → game → slot). Leftover files (e.g. an old game.json) stay;
+         * emptied folders are removed.
+         */
+        private fun moveMerging(src: File, dst: File, levels: Int) {
+            if (!dst.exists()) {
+                if (src.renameTo(dst)) Log.e(TAG, "Moved $src to $dst") else Log.e(TAG, "Could not move $src to $dst")
+                return
+            }
+            if (levels == 0) { Log.e(TAG, "Not moving $src: $dst exists"); return }
+            for (child in src.listFiles { f -> f.isDirectory }.orEmpty()) moveMerging(child, File(dst, child.name), levels - 1)
+            if (src.listFiles()?.isEmpty() == true) src.delete()
+        }
 
         /** File count and total size, to check a copy is complete. */
         private fun treeSummary(dir: File): Pair<Int, Long> {

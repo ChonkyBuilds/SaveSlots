@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.saveslots.SaveSlotsApp
 import com.saveslots.data.repository.ConfigStore
+import com.saveslots.data.repository.SlotStore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -78,22 +80,17 @@ class SetupWizardViewModel(app: Application) : AndroidViewModel(app) {
         inspect(path)
     }
 
-    /** What [root] holds: a saved setup, and slots (where the setup says, else root/saves). */
+    /** What [root] holds: a saved setup, and slots (in its `saves`, or still loose in it). */
     private suspend fun inspect(root: String) {
-        val (summary, slotsDir) = withContext(Dispatchers.IO) {
-            val summary = c.config.summary(File(root))
-            summary to (summary?.slotsDir ?: defaultSlotsDir(root))
+        val summary = withContext(Dispatchers.IO) { c.config.summary(File(root)) }
+        _state.update {
+            it.copy(config = summary, slotsDir = File(root, SlotStore.SAVES_DIR).path, slotGames = countGames(root))
         }
-        _state.update { it.copy(config = summary, slotsDir = slotsDir, slotGames = countGames(slotsDir)) }
     }
 
-    /** Without a saved setup: a fresh install keeps slots in root/saves; a re-run keeps its folder. */
-    private suspend fun defaultSlotsDir(root: String) =
-        if (_state.value.rerun) prefs.slotsDir.first() else File(root, "saves").path
-
     /**
-     * Use the chosen folder: create it, restore the setup saved there (if it isn't the one the
-     * database already holds), and point the slot folder at its saves.
+     * Use the chosen folder: create it, move slots lying loose in it into `saves`, and restore
+     * the setup saved there (if it isn't the one the database already holds).
      */
     fun confirmFolder() = viewModelScope.launch {
         val root = _state.value.root
@@ -103,10 +100,10 @@ class SetupWizardViewModel(app: Application) : AndroidViewModel(app) {
                 val dir = File(root)
                 if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Can't create $root.")
                 if (!dir.canWrite()) throw IOException("Can't write to $root.")
+                c.slotStore.lock.withLock { SlotStore.adoptLooseSlots(dir) }
                 prefs.setRootDir(root)
                 if (appliedRoot != root) {
                     val restored = c.config.restore(dir)
-                    if (!restored && !_state.value.rerun) prefs.setSlotsDir(File(dir, "saves").path)
                     appliedRoot = root
                     Log.e(TAG, "Setup wizard: SaveSlots folder $root, saved setup restored: $restored")
                 }
@@ -116,17 +113,16 @@ class SetupWizardViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(busy = false, error = e.message ?: "Can't use $root.") }
             return@launch
         }
-        val slotsDir = prefs.slotsDir.first()
-        val games = countGames(slotsDir)
+        val games = countGames(root)
         _state.update {
-            it.copy(busy = false, slotsDir = slotsDir, slotGames = games,
+            it.copy(busy = false, slotGames = games,
                 step = if (games == 0) SetupStep.MIGRATE else SetupStep.LAUNCHERS)
         }
     }
 
     /** The user may have just copied slots in. */
     fun recheckSlots() = viewModelScope.launch {
-        _state.update { it.copy(slotGames = countGames(it.slotsDir)) }
+        _state.update { it.copy(slotGames = countGames(it.root)) }
     }
 
     fun openLauncher(id: String) = _state.update { it.copy(step = SetupStep.LAUNCHER, launcherId = id) }
@@ -144,11 +140,9 @@ class SetupWizardViewModel(app: Application) : AndroidViewModel(app) {
     /** A re-run closed early: back to setup, keeping what was changed so far. */
     fun close() = viewModelScope.launch { prefs.setSetupDone(true) }
 
-    /** Games with slots: {slots}/{system}/{romFile} folders. */
-    private suspend fun countGames(slotsDir: String): Int = withContext(Dispatchers.IO) {
-        File(slotsDir).listFiles { f -> f.isDirectory }.orEmpty()
-            .sumOf { sys -> sys.listFiles { f -> f.isDirectory }?.size ?: 0 }
-    }
+    /** Games with slots in the SaveSlots folder [root]. */
+    private suspend fun countGames(root: String): Int =
+        withContext(Dispatchers.IO) { SlotStore.countGames(File(root)) }
 
     private companion object {
         const val TAG = "SaveSlots"

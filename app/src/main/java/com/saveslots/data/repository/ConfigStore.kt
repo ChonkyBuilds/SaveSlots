@@ -24,7 +24,7 @@ import java.io.IOException
 class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences) {
 
     /** What a config file holds, for the wizard to describe it. */
-    data class Summary(val savedAt: Long, val profiles: Int, val launchRules: Int, val slotsDir: String?)
+    data class Summary(val savedAt: Long, val profiles: Int, val launchRules: Int)
 
     fun file(root: File) = File(root, "config/$FILE_NAME")
 
@@ -33,8 +33,7 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
         return Summary(
             savedAt = j.optLong("savedAt"),
             profiles = j.optJSONArray("profiles")?.length() ?: 0,
-            launchRules = j.optJSONArray("launchRules")?.length() ?: 0,
-            slotsDir = j.optJSONObject("settings")?.optString(SLOTS_DIR_KEY)?.takeIf { it.isNotEmpty() }
+            launchRules = j.optJSONArray("launchRules")?.length() ?: 0
         )
     }
 
@@ -112,7 +111,5 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
     private companion object {
         const val FILE_NAME = "saveslots.json"
         const val VERSION = 1
-        /** AppPreferences' key name for the slot folder, as stored in "settings". */
-        const val SLOTS_DIR_KEY = "slots_dir"
     }
 }

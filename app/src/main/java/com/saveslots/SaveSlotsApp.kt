@@ -25,6 +25,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 class SaveSlotsApp : Application() {
@@ -63,6 +64,12 @@ class SaveSlotsApp : Application() {
     /** Which profile plays launches that name none (other launchers; set by the launch wizard). */
     val launchRules by lazy { LaunchRules(database.launchRuleDao(), profiles) }
 
+    /**
+     * True while the setup is being replaced (switching to another SaveSlots folder and restoring
+     * its config): the autosave waits, then writes the result to the new folder.
+     */
+    val configPaused = MutableStateFlow(false)
+
     /** SaveSlots' folder (config/, emulators/), kept current from the preference. */
     @Volatile var rootDir = File(AppPreferences.DEFAULT_ROOT_DIR)
         private set
@@ -81,6 +88,12 @@ class SaveSlotsApp : Application() {
     override fun onCreate() {
         super.onCreate()
         prefs.rootDir.onEach { rootDir = File(it); definitions.invalidate() }.launchIn(appScope)
+        // Slots still lying directly in the SaveSlots folder (it used to be the slot folder) move
+        // into its saves folder; SlotStore also does this before any slot work.
+        appScope.launch {
+            runCatching { slotStore.lock.withLock { SlotStore.adoptLooseSlots(File(prefs.rootDir.first())) } }
+                .onFailure { Log.e(TAG, "Moving loose slots failed", it) }
+        }
         autosaveConfig()
     }
 
@@ -97,8 +110,11 @@ class SaveSlotsApp : Application() {
                 profiles.all(), database.launchRuleDao().all(), database.saveSlotDao().allTracking(),
                 prefs.portable, prefs.rootDir
             ) { _, _, _, _, root -> root }
+                // Paused → null, which replaces a save still pending (debounce keeps only the last).
+                .combine(configPaused) { root, paused -> root.takeUnless { paused } }
                 // Inside flatMapLatest, so a save still pending is dropped when the wizard starts.
                 .debounce(1000)
+                .filterNotNull()
         }
             .onEach { root ->
                 runCatching { config.save(File(root)) }

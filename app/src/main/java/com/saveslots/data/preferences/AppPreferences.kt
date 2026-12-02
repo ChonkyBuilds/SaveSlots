@@ -17,8 +17,30 @@ import org.json.JSONObject
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "app_prefs",
     // Run before the first read, so nothing ever sees the old keys.
-    produceMigrations = { listOf(LegacyLauncherKeys) }
+    produceMigrations = { listOf(LegacyLauncherKeys, LegacySlotsDir) }
 )
+
+/**
+ * The slot folder used to be a setting of its own (`slots_dir`); now it's always `saves` in the
+ * SaveSlots folder. An old slot folder named `saves` gives its parent as the SaveSlots folder; any
+ * other becomes the SaveSlots folder itself, and its slots move into `saves`
+ * (SlotStore.adoptLooseSlots).
+ */
+private object LegacySlotsDir : DataMigration<Preferences> {
+    private val OLD = stringPreferencesKey("slots_dir")
+    private val ROOT = stringPreferencesKey("root_dir")
+
+    override suspend fun shouldMigrate(currentData: Preferences) = currentData.contains(OLD)
+
+    override suspend fun migrate(currentData: Preferences): Preferences =
+        currentData.toMutablePreferences().apply {
+            val old = java.io.File(this[OLD]!!)
+            this[ROOT] = if (old.name == "saves") old.parent ?: old.path else old.path
+            remove(OLD)
+        }.toPreferences()
+
+    override suspend fun cleanUp() {}
+}
 
 /** Launcher-specific settings, prefixed `launcher.<id>.` (see [AppPreferences.launcher]). */
 private const val LAUNCHER_PREFIX = "launcher."
@@ -49,7 +71,6 @@ class AppPreferences(private val context: Context) {
         private val KEY_LAUNCH_DELAY_MS = intPreferencesKey("launch_delay_ms")
         private val KEY_BUTTON_MAPPING = stringPreferencesKey("button_mapping")
         private val KEY_SLOT_SORT = stringPreferencesKey("slot_sort")
-        private val KEY_SLOTS_DIR = stringPreferencesKey("slots_dir")
         private val KEY_ROOT_DIR = stringPreferencesKey("root_dir")
         /** Device-only (never in the config file): a fresh install has neither, so the wizard runs. */
         private val KEY_SETUP_DONE = booleanPreferencesKey("setup_done")
@@ -59,12 +80,10 @@ class AppPreferences(private val context: Context) {
          * Settings that belong to the user's setup and go into SaveSlots/config (see ConfigStore),
          * together with every launcher integration's settings ([launcher]).
          */
-        private val PORTABLE_STRINGS = listOf(KEY_BUTTON_MAPPING, KEY_SLOT_SORT, KEY_SLOTS_DIR)
+        private val PORTABLE_STRINGS = listOf(KEY_BUTTON_MAPPING, KEY_SLOT_SORT)
         private val PORTABLE_INTS = listOf(KEY_LAUNCH_DELAY_MS)
 
         const val DEFAULT_LAUNCH_DELAY_MS = 600
-        /** Visible (survives uninstalling), next to the user's emulator definitions folder. */
-        const val DEFAULT_SLOTS_DIR = "/storage/emulated/0/SaveSlots/saves"
         /** SaveSlots' own folder: config/, emulators/ and (by default) saves/. Not meant to be synced. */
         const val DEFAULT_ROOT_DIR = "/storage/emulated/0/SaveSlots"
     }
@@ -75,7 +94,6 @@ class AppPreferences(private val context: Context) {
 
     val buttonMapping: Flow<ButtonMapping> = context.dataStore.data.map { ButtonMapping.parse(it[KEY_BUTTON_MAPPING]) }
 
-    val slotsDir: Flow<String> = context.dataStore.data.map { it[KEY_SLOTS_DIR] ?: DEFAULT_SLOTS_DIR }
     val slotSort: Flow<SlotSort> = context.dataStore.data.map { SlotSort.parse(it[KEY_SLOT_SORT]) }
 
     val rootDir: Flow<String> = context.dataStore.data.map { it[KEY_ROOT_DIR] ?: DEFAULT_ROOT_DIR }
@@ -132,7 +150,6 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setRootDir(path: String) = context.dataStore.edit { it[KEY_ROOT_DIR] = path }
     suspend fun setLaunchDelayMs(ms: Int) = context.dataStore.edit { it[KEY_LAUNCH_DELAY_MS] = ms }
-    suspend fun setSlotsDir(path: String) = context.dataStore.edit { it[KEY_SLOTS_DIR] = path }
     suspend fun setSlotSort(sort: SlotSort) = context.dataStore.edit { it[KEY_SLOT_SORT] = sort.serialize() }
     suspend fun setButtonMapping(m: ButtonMapping?) = context.dataStore.edit {
         if (m == null) it.remove(KEY_BUTTON_MAPPING) else it[KEY_BUTTON_MAPPING] = m.serialize()
