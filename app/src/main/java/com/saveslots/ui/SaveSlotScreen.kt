@@ -166,8 +166,8 @@ fun SaveSlotScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    // A long name scrolls (only when it doesn't fit) rather than being cut off.
+                    modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 // Current order; tap (or Select) to change it.
                 TextButton(onClick = { showSortDialog = true }, modifier = Modifier.focusProperties { canFocus = false }) {
@@ -402,7 +402,7 @@ private fun SlotActions(
             colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = DeepNavy)
         ) {
             if (pad) { PadGlyph("A"); Spacer(Modifier.width(8.dp)) }
-            Text(if (hasSlot) "Load" else "New slot")
+            FitText(if (hasSlot) "Load" else "New slot", Modifier.weight(1f, fill = false))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
@@ -413,7 +413,7 @@ private fun SlotActions(
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
                 if (pad) { PadGlyph("Y"); Spacer(Modifier.width(6.dp)) }
-                Text("Rename", color = if (hasSlot) TextPrimary else TextSecondary, maxLines = 1)
+                FitText("Rename", Modifier.weight(1f, fill = false), color = if (hasSlot) TextPrimary else TextSecondary)
             }
             OutlinedButton(
                 onClick = onDelete,
@@ -423,7 +423,7 @@ private fun SlotActions(
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
                 if (pad) { PadGlyph("X"); Spacer(Modifier.width(6.dp)) }
-                Text("Delete", color = if (hasSlot) DangerRed else TextSecondary, maxLines = 1)
+                FitText("Delete", Modifier.weight(1f, fill = false), color = if (hasSlot) DangerRed else TextSecondary)
             }
         }
     }
