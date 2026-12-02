@@ -6,7 +6,7 @@ enum class SortKey { Saved, Created, Name }
 /** Slot list order, chosen in the picker's sort dialog and kept in DataStore for all games. */
 data class SlotSort(val key: SortKey, val descending: Boolean) {
 
-    /** Shown in the top bar and the sort dialog. */
+    /** Shown in the sort dialog (next to its icons) and read out by screen readers. */
     val label: String
         get() = when (key) {
             SortKey.Saved -> "Last saved, " + if (descending) "newest first" else "oldest first"

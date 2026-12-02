@@ -25,6 +25,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.saveslots.data.model.SlotSort
+import com.saveslots.data.model.SortKey
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Dp
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SortByAlpha
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.saveslots.ui.input.*
 import com.saveslots.ui.theme.*
 
@@ -152,35 +164,17 @@ fun SaveSlotScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
 
-            // Top bar
-            Row(
+            // Top row: the game's name alone. Shrinks to fit, wraps to two lines on small screens,
+            // and scrolls only if even that isn't enough.
+            FitTitle(
+                text = state.gameInfo?.name ?: "Select Save Slot",
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary,
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = state.gameInfo?.name ?: "Select Save Slot",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    // A long name scrolls (only when it doesn't fit) rather than being cut off.
-                    modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
-                )
-                // Current order; tap (or Select) to change it.
-                TextButton(onClick = { showSortDialog = true }, modifier = Modifier.focusProperties { canFocus = false }) {
-                    if (LocalGamepad.current.padActive) { PadGlyph("SELECT"); Spacer(Modifier.width(8.dp)) }
-                    Text(state.sort.label, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
-                }
-                Spacer(Modifier.width(8.dp))
-                if (LocalGamepad.current.padActive) PadGlyph("START")
-                // Touch only (Start opens the game menu); unfocusable so it never shows a focus highlight.
-                IconButton(onClick = ::openGameMenu, modifier = Modifier.focusProperties { canFocus = false }) {
-                    Icon(Icons.Default.Settings, contentDescription = "Game settings", tint = TextSecondary)
-                }
-            }
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
 
             Row(
                 modifier = Modifier
@@ -222,10 +216,10 @@ fun SaveSlotScreen(
                 }
             }
 
-            PadHints(
-                "▲▼" to "Choose",
-                "L R" to "Page",
-                "B" to "Back",   // to whichever launcher started the game
+            BottomBar(
+                sort = state.sort,
+                onSort = { showSortDialog = true },
+                onGameMenu = ::openGameMenu,
                 modifier = Modifier.navigationBarsPadding().padding(top = 8.dp, bottom = 12.dp)
             )
         }
@@ -429,6 +423,107 @@ private fun SlotActions(
     }
 }
 
+/**
+ * Bottom row: the controller hints (Choose, Page, Back) on the left, the slot order (Select) and
+ * the game menu (Start) on the right. Those two are also tap targets, so they show without a
+ * controller too. When both groups don't fit on one line, the right group moves to a second line
+ * and both lines are centered ([SplitRow]).
+ */
+@Composable
+private fun BottomBar(sort: SlotSort, onSort: () -> Unit, onGameMenu: () -> Unit, modifier: Modifier = Modifier) {
+    val pad = LocalGamepad.current.padActive
+    SplitRow(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        left = {
+            if (pad) Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                PadHint("▲▼", "Choose")
+                PadHint("L R", "Page")
+                PadHint("B", "Back")   // to whichever launcher started the game
+            }
+        },
+        right = {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Unfocusable: touch targets only, the controller uses Select / Start.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clip(RowShape).focusProperties { canFocus = false }.clickable(onClick = onSort)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    if (pad) { PadGlyph("SELECT"); Spacer(Modifier.width(4.dp)) }
+                    SortIcons(sort)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clip(RowShape).focusProperties { canFocus = false }.clickable(onClick = onGameMenu)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    if (pad) { PadGlyph("START"); Spacer(Modifier.width(4.dp)) }
+                    Icon(Icons.Default.Settings, contentDescription = "Game menu", tint = TextSecondary, modifier = Modifier.size(22.dp))
+                }
+            }
+        }
+    )
+}
+
+/**
+ * [left] at the start and [right] at the end of one line; if they don't both fit, two lines:
+ * [left], then [right] below it, both centered. (A FlowRow can't do this: it would split the
+ * groups' items wherever they happen to wrap.)
+ */
+@Composable
+private fun SplitRow(
+    modifier: Modifier = Modifier,
+    gap: Dp = 14.dp,
+    lineGap: Dp = 4.dp,
+    left: @Composable () -> Unit,
+    right: @Composable () -> Unit
+) {
+    Layout(contents = listOf(left, right), modifier = modifier) { (l, r), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val lp = l.map { it.measure(loose) }
+        val rp = r.map { it.measure(loose) }
+        val lw = lp.maxOfOrNull { it.width } ?: 0
+        val lh = lp.maxOfOrNull { it.height } ?: 0
+        val rw = rp.maxOfOrNull { it.width } ?: 0
+        val rh = rp.maxOfOrNull { it.height } ?: 0
+        val width = constraints.maxWidth
+        val oneLine = lw == 0 || rw == 0 || lw + gap.roundToPx() + rw <= width
+        val height = if (oneLine) maxOf(lh, rh) else lh + lineGap.roundToPx() + rh
+        layout(width, height) {
+            if (oneLine) {
+                val h = maxOf(lh, rh)
+                lp.forEach { it.placeRelative(0, (h - it.height) / 2) }
+                rp.forEach { it.placeRelative(width - it.width, (h - it.height) / 2) }
+            } else {
+                lp.forEach { it.placeRelative((width - it.width) / 2, 0) }
+                rp.forEach { it.placeRelative((width - it.width) / 2, lh + lineGap.roundToPx()) }
+            }
+        }
+    }
+}
+
+/**
+ * An order as two icons: what it sorts by (floppy: last saved, plus: created, A-Z: name) and
+ * which way (arrow down: newest first / Z to A; up: oldest first / A to Z).
+ */
+@Composable
+private fun SortIcons(sort: SlotSort, tint: Color = TextSecondary) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {
+        contentDescription = "Sort: ${sort.label}"
+    }) {
+        val key = when (sort.key) {
+            SortKey.Saved -> Icons.Default.Save
+            SortKey.Created -> Icons.Default.AddCircleOutline
+            SortKey.Name -> Icons.Default.SortByAlpha
+        }
+        Icon(key, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Icon(
+            if (sort.descending) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
+            contentDescription = null, tint = tint, modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
 /** ▲▼ choose an order, A applies it, B cancels. Touch: tap an order. */
 @Composable
 private fun SortDialog(current: SlotSort, onPick: (SlotSort) -> Unit, onDismiss: () -> Unit) {
@@ -456,6 +551,8 @@ private fun SortDialog(current: SlotSort, onPick: (SlotSort) -> Unit, onDismiss:
                     .clickable { onPick(option) }
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
+                SortIcons(option, tint = TextPrimary)
+                Spacer(Modifier.width(12.dp))
                 Text(option.label, color = TextPrimary, modifier = Modifier.weight(1f))
                 if (option == current) Icon(Icons.Default.Check, contentDescription = "Current", tint = AccentCyan)
             }

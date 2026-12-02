@@ -18,7 +18,11 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,6 +38,35 @@ fun Modifier.focusRing(shape: Shape = RoundedCornerShape(8.dp)): Modifier = comp
 /** Shoulder-button outline: the outer top corner rounded like a bumper's, mirrored for R. */
 private val BUMPER_L = RoundedCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 3.dp, bottomStart = 3.dp)
 private val BUMPER_R = RoundedCornerShape(topStart = 5.dp, topEnd = 12.dp, bottomEnd = 3.dp, bottomStart = 3.dp)
+
+/**
+ * A dialog's body text. Parts written `**like this**` stand out (bold, gold, larger): for the one
+ * thing the user must not miss, e.g. "Quit and reopen ES-DE to apply". Put it in a paragraph of
+ * its own so it isn't lost inside a sentence.
+ */
+@Composable
+fun DialogText(text: String) = Text(emphasized(text), color = TextSecondary)
+
+/** [text] with its `**…**` parts styled; see [DialogText]. */
+fun emphasized(text: String): AnnotatedString = buildAnnotatedString {
+    text.split("**").forEachIndexed { i, part ->
+        if (i % 2 == 0) append(part)
+        else withStyle(SpanStyle(color = AccentGold, fontWeight = FontWeight.Bold, fontSize = 20.sp)) { append(part) }
+    }
+}
+
+/** One "(A) Load" hint: the button's glyph(s) and what it does ([PadHints]). */
+@Composable
+fun PadHint(button: String, action: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        button.split(' ').forEachIndexed { i, b ->
+            if (i > 0) Spacer(Modifier.width(3.dp))
+            PadGlyph(b)
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(action, color = TextSecondary, style = MaterialTheme.typography.labelMedium)
+    }
+}
 
 /** The label [PadGlyph] draws for a button. */
 fun PadButton.glyph(): String = when (this) {
@@ -85,16 +118,7 @@ fun PadHints(vararg hints: Pair<String, String>, modifier: Modifier = Modifier) 
         horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        hints.forEach { (button, action) ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                button.split(' ').forEachIndexed { i, b ->
-                    if (i > 0) Spacer(Modifier.width(3.dp))
-                    PadGlyph(b)
-                }
-                Spacer(Modifier.width(4.dp))
-                Text(action, color = TextSecondary, style = MaterialTheme.typography.labelMedium)
-            }
-        }
+        hints.forEach { (button, action) -> PadHint(button, action) }
     }
 }
 
@@ -154,7 +178,7 @@ fun PadConfirmDialog(
     }) {
         Text(title, color = TextPrimary, style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(12.dp))
-        Text(text, color = TextSecondary)
+        DialogText(text)
         Spacer(Modifier.height(20.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             if (dismissLabel != null) {
@@ -189,7 +213,7 @@ fun PadChoiceDialog(
     }) {
         Text(title, color = TextPrimary, style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(12.dp))
-        Text(text, color = TextSecondary)
+        DialogText(text)
         Spacer(Modifier.height(16.dp))
         val pad = LocalGamepad.current.padActive
         options.forEachIndexed { i, (label, color) ->

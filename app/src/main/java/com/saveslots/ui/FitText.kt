@@ -1,5 +1,6 @@
 package com.saveslots.ui
 
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -45,5 +46,49 @@ fun FitText(
             if (size == start) style else style.copy(fontSize = size.sp)
         }
         Text(text, color = color, style = fitted, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+    }
+}
+
+/**
+ * A title that fits its width: one line, shrinking down to [minFontSize]; if that's still too wide
+ * (small, low-dpi screens), two lines, shrinking again; if even that doesn't fit, one line at
+ * [minFontSize] that scrolls (marquee) rather than getting smaller still.
+ */
+@Composable
+fun FitTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    style: TextStyle = LocalTextStyle.current,
+    minFontSize: TextUnit = 16.sp
+) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val maxWidth = constraints.maxWidth
+        val start = if (style.fontSize.isSpecified) style.fontSize.value else 22f
+        val (size, lines) = remember(text, style, maxWidth) {
+            fun fits(size: Float, lines: Int) = maxWidth == Constraints.Infinity || !measurer.measure(
+                text, style.copy(fontSize = size.sp), maxLines = lines, softWrap = lines > 1,
+                constraints = Constraints(maxWidth = maxWidth)
+            ).hasVisualOverflow
+            fun largest(lines: Int): Float? {
+                var s = start
+                while (true) {
+                    if (fits(s, lines)) return s
+                    if (s <= minFontSize.value) return null
+                    s = (s * 0.92f).coerceAtLeast(minFontSize.value)
+                }
+            }
+            largest(1)?.let { it to 1 } ?: largest(2)?.let { it to 2 } ?: (minFontSize.value to 0)
+        }
+        val scroll = lines == 0   // nothing fits: scroll one line
+        Text(
+            text, color = color,
+            // Line height scaled with the font, so two lines don't take more room than needed.
+            style = if (size == start) style else style.copy(fontSize = size.sp, lineHeight = (size * 1.2f).sp),
+            maxLines = if (scroll) 1 else lines, softWrap = lines == 2,
+            overflow = TextOverflow.Clip,
+            modifier = if (scroll) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
+        )
     }
 }

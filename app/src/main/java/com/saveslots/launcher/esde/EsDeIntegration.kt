@@ -38,7 +38,8 @@ class EsDeIntegration(
             return buildString {
                 append("Wrote ${result.commands} emulator option(s) for ${result.systems} system(s) to ${result.systemsFile.parent}. ")
                 if (result.backups.isNotEmpty()) append("Your previous files were backed up (${result.backups.joinToString { it.name }}). ")
-                append("Quit and reopen ES-DE to apply. Then pick a saveslots_* entry as the alternative emulator for a system or game.")
+                append("\n\n**Quit and reopen ES-DE to apply.**\n\n")   // ** **: stands out (DialogText)
+                append("Then pick a saveslots_* entry as the alternative emulator for a system or game.")
             }
         }
     }
