@@ -1,5 +1,21 @@
 import java.util.Properties
 
+/**
+ * The app version: `-PappVersion=MAJOR.MINOR[.PATCH]` (the release workflow passes the tag without
+ * its "v"), else 1.0 for local builds. The version code is derived from it (1.2 → 1002000,
+ * 1.2.3 → 1002003), so every later release is an upgrade Android accepts.
+ */
+val appVersionName: String = (findProperty("appVersion") as String?)?.takeIf { it.isNotBlank() } ?: "1.0"
+val appVersionCode: Int = run {
+    val parts = appVersionName.split('.')
+    require(parts.size in 2..3 && parts.all { p -> p.toIntOrNull()?.let { it in 0..999 } == true }) {
+        "appVersion must be MAJOR.MINOR or MAJOR.MINOR.PATCH (each 0-999), got '$appVersionName'"
+    }
+    val (major, minor, patch) = parts.map(String::toInt) + List(3 - parts.size) { 0 }
+    require(major in 0..2000) { "major version too large" }
+    major * 1_000_000 + minor * 1_000 + patch
+}
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -15,16 +31,27 @@ android {
         applicationId = "com.saveslots"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        // Release builds get the version from the git tag (CI: -PappVersion=1.2 for tag v1.2).
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
-    // Release signing: the key and its passwords live outside the repo, in
-    // ~/.saveslots-signing/keystore.properties (storeFile, storePassword, keyAlias, keyPassword).
-    // Without that file the release build is unsigned (and can't be installed).
+    // Release signing: the key and its passwords live outside the repo. Locally in
+    // ~/.saveslots-signing/keystore.properties (storeFile, storePassword, keyAlias, keyPassword);
+    // in CI (GitHub Actions) in the environment variables SAVESLOTS_KEYSTORE (path to the .jks),
+    // SAVESLOTS_STORE_PASSWORD, SAVESLOTS_KEY_ALIAS and SAVESLOTS_KEY_PASSWORD.
+    // Without either the release build is unsigned (and can't be installed).
     val signingProps = File(System.getProperty("user.home"), ".saveslots-signing/keystore.properties")
         .takeIf { it.isFile }
         ?.let { f -> Properties().apply { f.inputStream().use(::load) } }
+        ?: System.getenv("SAVESLOTS_KEYSTORE")?.takeIf { it.isNotBlank() }?.let { path ->
+            Properties().apply {
+                setProperty("storeFile", path)
+                setProperty("storePassword", System.getenv("SAVESLOTS_STORE_PASSWORD") ?: "")
+                setProperty("keyAlias", System.getenv("SAVESLOTS_KEY_ALIAS") ?: "")
+                setProperty("keyPassword", System.getenv("SAVESLOTS_KEY_PASSWORD") ?: "")
+            }
+        }
     signingConfigs {
         if (signingProps != null) create("release") {
             storeFile = file(signingProps.getProperty("storeFile"))

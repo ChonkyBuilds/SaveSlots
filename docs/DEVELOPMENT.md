@@ -58,3 +58,27 @@ Release builds are signed with a key kept outside the repo, in
 `~/.saveslots-signing/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`,
 `keyPassword`). Without that file the release APK is unsigned and won't install; create your own
 keystore (Android Studio → Build → Generate Signed App Bundle / APK) to build one.
+
+The version comes from `-PappVersion=MAJOR.MINOR[.PATCH]` (default `1.0`); the version code is
+derived from it (`1.2` → 1002000), so each later release installs as an update. In PowerShell,
+quote it: `.\gradlew.bat assembleRelease '-PappVersion=1.2'`.
+
+## Releases (GitHub Actions)
+
+`.github/workflows/release.yml` builds a signed APK when a version tag is pushed:
+
+```bash
+git tag v1.2
+git push origin v1.2
+```
+
+It builds with `-PappVersion=1.2` and attaches `SaveSlots_v1.2.apk` to a **draft** release with
+generated notes; review it on the Releases page and publish it. Running the workflow by hand
+(Actions → Release → Run workflow) makes a test build, kept as a workflow artifact, without a
+release.
+
+In CI the key comes from repository secrets (Settings → Secrets and variables → Actions), passed
+to the build as environment variables: `SAVESLOTS_KEYSTORE_BASE64` (the `.jks`, base64-encoded),
+`SAVESLOTS_STORE_PASSWORD`, `SAVESLOTS_KEY_ALIAS`, `SAVESLOTS_KEY_PASSWORD`. Without them the
+workflow fails instead of releasing an unsigned APK. Locally, the same variables (with
+`SAVESLOTS_KEYSTORE` = the `.jks` path) work when there is no `keystore.properties`.
