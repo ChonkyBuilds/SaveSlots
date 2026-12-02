@@ -54,6 +54,15 @@ interface SaveSlotDao {
 
     @Query("DELETE FROM game_tracking WHERE gameKey = :gameKey")
     suspend fun deleteTracking(gameKey: String)
+
+    @Query("SELECT * FROM game_tracking ORDER BY gameKey")
+    fun allTracking(): Flow<List<GameTrackingEntity>>
+
+    @Query("SELECT * FROM game_tracking ORDER BY gameKey")
+    suspend fun allTrackingNow(): List<GameTrackingEntity>
+
+    @Query("DELETE FROM game_tracking")
+    suspend fun deleteAllTracking()
 }
 
 @Dao
@@ -73,6 +82,12 @@ interface LaunchRuleDao {
 
     @Query("DELETE FROM launch_rules WHERE `key` = :key")
     suspend fun delete(key: String)
+
+    @Query("SELECT * FROM launch_rules ORDER BY `key`")
+    suspend fun allNow(): List<LaunchRuleEntity>
+
+    @Query("DELETE FROM launch_rules")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -92,4 +107,7 @@ interface ProfileDao {
 
     @Query("DELETE FROM profiles WHERE id = :id")
     suspend fun delete(id: String)
+
+    @Query("DELETE FROM profiles")
+    suspend fun deleteAll()
 }

@@ -1,5 +1,6 @@
 package com.saveslots.launcher.esde
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,10 +67,78 @@ class EsDeSetup : LauncherSetup {
         val vm: EsDeSetupViewModel = viewModel()
         EsDeSetupPage(vm, host, modifier)
     }
+
+    /**
+     * Two screens: the ES-DE and ROMs folders, then the emulators. Emulators SaveSlots' config file
+     * didn't restore but ES-DE's config still names (from before reinstalling) start ticked
+     * ([EsDeSetupViewModel.adoptWritten]). Writing the config finishes the step.
+     */
+    @Composable
+    override fun Wizard(host: SetupHost, modifier: Modifier, onDone: () -> Unit) {
+        val vm: EsDeSetupViewModel = viewModel()
+        val s by vm.state.collectAsState()
+        var emulators by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { vm.refresh() }   // settings may have just been restored
+        BackHandler(enabled = emulators) { emulators = false }
+
+        if (emulators) {
+            EsDeSetupPage(
+                vm, host, modifier, showFolders = false,
+                writeLabel = "Write ES-DE configuration and finish",
+                // Finish once the user has read what was written (restart ES-DE).
+                onWritten = { text -> host.showMessage(text, onDone) }
+            )
+            return
+        }
+        // On the emulators screen the page shows them.
+        LaunchedEffect(s.message) { s.message?.let { host.showMessage(it); vm.clearMessage() } }
+        // Continue takes focus once ES-DE has been read, so A goes on (the folders are usually right).
+        val next = remember { FocusRequester() }
+        val ready = !s.loading && s.problem == null
+        LaunchedEffect(ready) { if (ready) runCatching { next.requestFocus() } }
+        Column(modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Where are ES-DE's folder (with its gamelists and settings) and your ROMs?",
+                color = TextSecondary, style = MaterialTheme.typography.bodyMedium
+            )
+            FolderRow("ES-DE folder", s.esdeDir) { host.pickFolder(vm::setEsdeDir) }
+            FolderRow("ROMs folder", s.romDir) { host.pickFolder(vm::setRomDir) }
+            when {
+                s.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(color = AccentCyan, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Reading ES-DE and scanning ROMs…", color = TextSecondary)
+                }
+                s.problem != null -> Banner(s.problem!!)
+                else -> Text(
+                    "Found games for ${s.systems.size} system${if (s.systems.size == 1) "" else "s"} with an emulator SaveSlots can use.",
+                    color = ActiveGreen, style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Button(
+                onClick = { emulators = true; vm.adoptWritten() },
+                enabled = ready,
+                modifier = Modifier.fillMaxWidth().focusRequester(next).focusRing(CircleShape)
+            ) { Text("Continue") }
+        }
+    }
 }
 
+/**
+ * The emulators ES-DE can launch through SaveSlots. [showFolders]: with the ES-DE and ROMs folder
+ * rows (the wizard asks for them first). [onWritten] (wizard) gets the write's message instead of
+ * the page showing it, so the wizard can move on when it is closed.
+ */
 @Composable
-private fun EsDeSetupPage(vm: EsDeSetupViewModel, host: SetupHost, modifier: Modifier) {
+private fun EsDeSetupPage(
+    vm: EsDeSetupViewModel,
+    host: SetupHost,
+    modifier: Modifier,
+    showFolders: Boolean = true,
+    writeLabel: String? = null,
+    onWritten: ((String) -> Unit)? = null
+) {
     val s by vm.state.collectAsState()
     var showAddApp by remember { mutableStateOf(false) }
     var folderMenuFor by remember { mutableStateOf<String?>(null) }   // profile id: save-folder menu open
@@ -102,8 +171,10 @@ private fun EsDeSetupPage(vm: EsDeSetupViewModel, host: SetupHost, modifier: Mod
             s.problem?.let { problem -> item { Banner(problem) } }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FolderRow("ES-DE folder", s.esdeDir) { host.pickFolder(vm::setEsdeDir) }
-                    FolderRow("ROMs folder", s.romDir) { host.pickFolder(vm::setRomDir) }
+                    if (showFolders) {
+                        FolderRow("ES-DE folder", s.esdeDir) { host.pickFolder(vm::setEsdeDir) }
+                        FolderRow("ROMs folder", s.romDir) { host.pickFolder(vm::setRomDir) }
+                    }
                     Text(
                         "Tick the emulators you want to launch through SaveSlots. Each becomes a " +
                             "\"saveslots_…\" alternative emulator in ES-DE.",
@@ -130,7 +201,10 @@ private fun EsDeSetupPage(vm: EsDeSetupViewModel, host: SetupHost, modifier: Mod
             }
         }
         Button(
-            onClick = vm::writeConfig,
+            onClick = {
+                if (onWritten == null) vm.writeConfig()
+                else vm.writeConfig(takeMessage = true) { text -> onWritten(text) }
+            },
             enabled = s.problem == null && !s.loading,
             colors = ButtonDefaults.buttonColors(containerColor = if (s.needsWrite || s.configMissing) AccentGold else AccentCyan),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).focusRing(CircleShape)
@@ -138,6 +212,7 @@ private fun EsDeSetupPage(vm: EsDeSetupViewModel, host: SetupHost, modifier: Mod
         ) {
             Text(
                 when {
+                    writeLabel != null -> writeLabel
                     s.configMissing -> "Write ES-DE configuration (not in this ES-DE folder yet)"
                     s.needsWrite -> "Write ES-DE configuration (changes pending)"
                     else -> "Write ES-DE configuration"
@@ -222,6 +297,10 @@ private fun OptionCard(o: OptionUi, vm: EsDeSetupViewModel, onChangeFolder: () -
             }
         }
         o.detected?.let { Text(it, color = AccentCyan, style = MaterialTheme.typography.bodySmall) }
+        if (o.adopted) {
+            Text("Re-enabled from ES-DE's configuration; the save folder is SaveSlots' guess, check it.",
+                color = AccentGold, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 

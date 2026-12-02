@@ -25,7 +25,7 @@ are in [`CLAUDE.md`](../CLAUDE.md); launcher support in [`LAUNCHERS.md`](LAUNCHE
 .\dev.ps1 inspect                     # list stored slot files
 .\dev.ps1 logs                        # stream the app's logcat
 .\dev.ps1 screenshot shot.png         # grab the device screen
-.\dev.ps1 reset                       # clear the app's DB and settings (slot files are kept)
+.\dev.ps1 reset                       # clear the app's DB and settings, like a reinstall (setup wizard runs; slots + config stay)
 .\dev.ps1 release                     # signed release APK, copied to the Desktop
 ```
 

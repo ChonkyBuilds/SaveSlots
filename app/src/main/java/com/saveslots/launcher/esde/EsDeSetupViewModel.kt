@@ -50,7 +50,9 @@ data class OptionUi(
     val locations: List<LocationChoiceUi>,  // the "Change" menu (without Browse)
     val canBrowse: Boolean,               // a folder can be picked (some layout isn't per-ROM)
     val optionals: List<OptionalUi>,
-    val detected: String?
+    val detected: String?,
+    /** Re-enabled from ES-DE's config with a guessed save folder: worth checking. */
+    val adopted: Boolean = false
 )
 
 data class OptionalUi(val index: Int, val label: String, val enabled: Boolean)
@@ -73,6 +75,8 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
     private val detected = mutableMapOf<String, String>()
     /** Per profile: each layout's default location, and the guess. Computed off the main thread. */
     private val locationInfo = mutableMapOf<String, Pair<List<SaveLocation>, LocationGuess>>()
+    /** Profiles [adoptWritten] re-enabled with a guessed save folder (until the user changes it). */
+    private val adopted = mutableSetOf<String>()
 
     init {
         viewModelScope.launch { reload() }
@@ -80,6 +84,9 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- loading ------------------------------------------------------------------------------
+
+    /** Re-reads ES-DE and the ROMs folder (e.g. when the setup wizard shows this after restoring settings). */
+    fun refresh() = viewModelScope.launch { reload() }
 
     private suspend fun reload() {
         _state.update { it.copy(loading = true) }
@@ -169,7 +176,8 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
             canBrowse = def?.layouts?.any { !it.isPerRom } == true,
             optionals = layout?.entries?.withIndex()?.filter { it.value.optionalLabel != null }
                 ?.map { (i, e) -> OptionalUi(i, e.optionalLabel!!, i in p?.enabledOptionalSet.orEmpty()) }.orEmpty(),
-            detected = p?.let { detected[it.id] }
+            detected = p?.let { detected[it.id] },
+            adopted = p != null && p.id in adopted
         )
     }
 
@@ -264,7 +272,41 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun edit(profileId: String, change: (ProfileEntity) -> ProfileEntity) = viewModelScope.launch {
         val p = c.profiles.get(profileId) ?: return@launch
+        adopted -= profileId   // the user has looked at it
         save(change(p))
+    }
+
+    /**
+     * Setup wizard: every emulator SaveSlots' config in the ES-DE folder already names (e.g. from
+     * before reinstalling) is enabled again, unless it's set up already (restored from SaveSlots'
+     * config file, which also knows its save folder). Those get the guessed save folder, marked to
+     * be checked. Waits for ES-DE to be read.
+     */
+    fun adoptWritten() = viewModelScope.launch {
+        state.first { !it.loading }
+        if (catalog == null) return@launch
+        val existing = c.profiles.allNow().map { it.id }.toSet()
+        val missing = c.esde.writtenProfileIds() - existing
+        if (missing.isEmpty()) return@launch
+        val all = candidates.values.flatten()
+        val unknown = mutableListOf<String>()
+        for (id in missing) {
+            val cand = all.firstOrNull { it.profileId == id }
+            val def = cand?.definition
+            if (cand == null || def == null) { unknown += id; continue }
+            save(guessed(def, ProfileEntity(
+                id = cand.profileId, system = cand.system, esdeLabel = cand.esdeLabel,
+                sourceLabel = cand.sourceLabel, command = cand.command,
+                targetComponent = cand.component.flattenToString(), matchKind = cand.match.name,
+                definitionId = def.id, layoutId = def.layouts.first().id, baseDir = ""
+            ), cand.defaultBase))
+            adopted += id
+        }
+        rebuild()
+        if (unknown.isNotEmpty()) message(
+            "ES-DE's configuration also names ${unknown.joinToString()}, but that emulator isn't installed " +
+                "or has no games here. Add it again with \"Add another app\" if you still use it."
+        )
     }
 
     private suspend fun save(p: ProfileEntity) {
@@ -317,15 +359,19 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setRomDir(path: String) = viewModelScope.launch { prefs.setRomDir(path); reload() }
 
-    /** Writes the profiles into ES-DE's config. */
-    fun writeConfig() = viewModelScope.launch {
+    /**
+     * Writes the profiles into ES-DE's config. [onWritten] gets the result message after it
+     * succeeded; with [takeMessage] it isn't also shown as the page's message.
+     */
+    fun writeConfig(takeMessage: Boolean = false, onWritten: ((String) -> Unit)? = null) = viewModelScope.launch {
         if (catalog == null) return@launch   // ES-DE couldn't be read; the page shows why
         val result = runCatching { c.esde.config.write(c.profiles.allNow()) }.getOrElse { e ->
             Log.e(TAG, "Writing ES-DE config failed", e)
             return@launch message("Could not write ES-DE configuration: ${e.message}")
         }
         _state.update { it.copy(needsWrite = false, configMissing = false) }
-        message(result)
+        if (!takeMessage) message(result)
+        onWritten?.invoke(result)
     }
 
     fun clearMessage() = _state.update { it.copy(message = null) }

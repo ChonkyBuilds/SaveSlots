@@ -30,6 +30,7 @@ class EsDeConfigWriter {
         private val OUR_COMMAND = Regex("""[ \t]*<command[^>]*>[^<]*%EXTRA_$EXTRA_PROFILE%[^<]*</command>[ \t]*\r?\n?""")
         private val OUR_RULE = Regex("""(?s)[ \t]*<emulator name="SAVESLOTS">.*?</emulator>[ \t]*\r?\n?""")
         private const val BACKUP_SUFFIX = ".before-saveslots"
+        private val WRITTEN_PROFILE = Regex("""%EXTRA_$EXTRA_PROFILE%=([^\s<]+)""")
     }
 
     data class Result(val systemsFile: File, val systems: Int, val commands: Int, val backups: List<File>)
@@ -43,6 +44,12 @@ class EsDeConfigWriter {
     fun isCurrent(esdeDir: File): Boolean = runCatching {
         File(esdeDir, "custom_systems/es_systems.xml").readText().contains("%EXTRA_$EXTRA_LAUNCHER%")
     }.getOrDefault(false)
+
+    /** The profile ids SaveSlots' commands in [esdeDir]'s config name (e.g. "gbc/gambatte"). */
+    fun writtenProfileIds(esdeDir: File): Set<String> = runCatching {
+        WRITTEN_PROFILE.findAll(File(esdeDir, "custom_systems/es_systems.xml").readText())
+            .map { it.groupValues[1] }.toSet()
+    }.getOrDefault(emptySet())
 
     fun write(esdeDir: File, catalog: EsDeCatalog, profiles: List<ProfileEntity>): Result {
         val dir = File(esdeDir, "custom_systems").apply { mkdirs() }

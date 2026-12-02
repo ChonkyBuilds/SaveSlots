@@ -50,5 +50,8 @@ class EsDeIntegration(
     /** Whether the written config is in the current form (has the launcher id); rewrite if not. */
     suspend fun configIsCurrent() = withContext(Dispatchers.IO) { configWriter.isCurrent(esdeDir()) }
 
+    /** Profile ids in the config SaveSlots wrote into the ES-DE folder (empty if none). */
+    suspend fun writtenProfileIds() = withContext(Dispatchers.IO) { configWriter.writtenProfileIds(esdeDir()) }
+
     private suspend fun esdeDir() = File(prefs.esdeDir.first())
 }

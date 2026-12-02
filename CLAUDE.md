@@ -22,9 +22,10 @@ in setup). Test slot logic only with fake games — never real saves.
 SaveSlots is an Android app that adds PSP-style named save slots to any retro emulator that runs under **EmulationStation Desktop Edition (ES-DE)**. Emulators natively offer one save file per game. This app sits between ES-DE and the emulator: ES-DE launches SaveSlots instead of the emulator directly, the user picks a slot, the app swaps the save files, then forwards the launch to the real emulator.
 
 ### User flow
-1. **Setup** (open SaveSlots from the app drawer): confirm the ES-DE and ROMs folders, tick which
-   detected emulators to wrap per system, check (or change) the save folder SaveSlots detected, then
-   **Write ES-DE configuration** and restart ES-DE.
+1. **Setup wizard** (first start after installing): permissions → SaveSlots folder (restores the setup
+   saved there) → copy slots in if moving from elsewhere → launcher (ES-DE: its and the ROMs folders,
+   then tick which detected emulators to wrap per system, check the save folder SaveSlots detected,
+   **Write ES-DE configuration**) → restart ES-DE. Later changes: open SaveSlots from the app drawer.
 2. In ES-DE, pick a `saveslots_*` alternative emulator for a system or a single game.
 3. Launching a game starts SaveSlots (relayed by ES-DE) → list of named slots next to the ES-DE cover art.
 4. Loading a slot: capture the live save into the active slot if it changed → write the chosen slot to
@@ -42,8 +43,10 @@ app/src/main/
 │   ├── data/
 │   │   ├── db/                      # Room: games, save_slots, profiles (SaveSlotEntity.kt, SaveSlotDao.kt)
 │   │   ├── model/                   # EmulatorDefinition (save layouts), LaunchRequest, GameInfo
-│   │   ├── preferences/AppPreferences.kt   # DataStore: ES-DE, ROM and slot dirs, launch delay, sort
-│   │   └── repository/SlotStore.kt  # Slot folder (source of truth) + DB index, sync, migration
+│   │   ├── preferences/AppPreferences.kt   # DataStore: root, ES-DE, ROM and slot dirs, launch delay, sort, setup flags
+│   │   └── repository/
+│   │       ├── SlotStore.kt         # Slot folder (source of truth) + DB index, sync, migration
+│   │       └── ConfigStore.kt       # {root}/config/saveslots.json: the setup, saved/restored
 │   ├── launcher/                    # Launcher support (docs/LAUNCHERS.md)
 │   │   ├── LaunchContract.kt        # Launcher-neutral launch: SS_PROFILE + ROM (ROM_PATH or data URI)
 │   │   ├── LauncherIntegration.kt   # Plugin interface (metadata, config, setup) + Launchers registry
@@ -68,6 +71,7 @@ app/src/main/
 │       ├── GameMenu.kt              # Start in the picker: per-game tracked files/folders, link to setup
 │       ├── LaunchWizardScreen.kt / LaunchWizardViewModel.kt  # First launch from an unknown launcher
 │       ├── SetupScreen.kt / SetupViewModel.kt         # General, controller, launcher rows → pages
+│       ├── SetupWizard.kt / SetupWizardViewModel.kt   # First start: permissions, folder, slots, launchers
 │       ├── SetupWidgets.kt          # Section, FolderRow, SaveFolderMenu… shared with launcher pages
 │       ├── input/Gamepad.kt         # Controller: keycode → PadButton mapping, dispatcher, PadHandler
 │       ├── input/PadUi.kt           # Button hints, in-window dialogs, on-screen keyboard, focusRing
@@ -88,6 +92,21 @@ app/src/main/
   RetroArch's core/config). MANUAL profiles are never written to ES-DE nor listed under it. Game
   menu → "Change emulator setup" re-runs it (launches without a profile only). The ROM file is
   never part of a save (`LiveEntry.rom`), even if a pattern or tracked folder includes it.
+- **Setup wizard + config file.** The SaveSlots folder (`root`, default `/storage/emulated/0/SaveSlots`,
+  a DataStore pref) holds `config/saveslots.json` (profiles, launch rules, per-game tracking, the
+  portable settings incl. the slot folder: `ConfigStore`), `emulators/` (user save definitions) and
+  by default `saves/`. Only `saves/` is meant to be shared/synced; the rest is this device's setup.
+  The DB + DataStore are the working copy: once setup is done, `SaveSlotsApp` writes the config 1 s
+  after any change (never before: an empty fresh DB must not overwrite it). Uninstalling wipes the
+  DB and DataStore, so the `setup_done` flag (DataStore) is gone and the wizard always runs after
+  an install (`allowBackup="false"`, so Android's backup can't bring the flag back); an upgrade
+  from before the wizard has settings and is marked done. Wizard: permissions → root (confirming
+  restores its config unless the DB already holds it) → "copy your saves folder here" if the slot
+  folder is empty → launchers, each via `LauncherSetup.Wizard` (default: its page + Done). ES-DE's
+  wizard asks for its and the ROMs folders, then shows the emulators page with every profile id
+  its `es_systems.xml` still names re-enabled if the config didn't restore it
+  (`EsDeSetupViewModel.adoptWritten`, guessed save folder, marked "check it"), and finishes on
+  Write. Setup → "Run the setup wizard again" re-runs it (`setup_rerun`: B on the first step closes it).
 - **Setup page**: General (slot folder, launch delay), Controller, Launcher integrations: one row
   per registered integration (its `LauncherSetup.status()`) plus Other launchers; each opens a page
   inside SetupScreen (`page`, B returns). An integration's page is its own `LauncherSetup.Page`
@@ -138,7 +157,7 @@ app/src/main/
   and folders** relative to a base folder — no per-emulator code. Variables: `{romName}`, `{romFile}`,
   `{romDir}`, `{system}`, `{titleId}`, `{titleIdLow}`, `{extdataId}` (3DS: from the NCSD/NCCH header at
   0x108 / 0x118). The format is documented at the top of `assets/emulators/drastic.xml`; files in
-  `/storage/emulated/0/SaveSlots/emulators/` override or add definitions.
+  `{SaveSlots folder}/emulators/` (default `/storage/emulated/0/SaveSlots/emulators/`) override or add definitions.
 - **Game identity** = system + ROM file name (`games.gameKey`, e.g. `nds/Game (USA).nds`).
 - **Sync uses content hashes, not timestamps.** Each slot stores the SHA-256 of its save set.
   The live save is never overwritten without being stored (`captureIfChanged`). The active slot is
@@ -188,7 +207,7 @@ Every change writes the folder first, then the DB. If the root can't be used, th
 error and changes nothing. The old private layout (`filesDir/games/{gameKey}/slots/{id}/...`) is
 moved over once, then deleted. `SlotStore.lock` serializes all slot file work.
 
-Changing folders in setup. ES-DE, ROMs and each emulator's save folder say where *other* apps keep
+Changing folders in setup. The SaveSlots folder itself changes only in the setup wizard. ES-DE, ROMs and each emulator's save folder say where *other* apps keep
 data: changing them only changes where SaveSlots looks (nothing is moved). The ES-DE config lives in
 the ES-DE folder, so setup checks it's there (`EsDeConfigWriter.isWritten`) and turns the Write
 button gold if not. Slots are keyed by system + ROM file name, so a new ROMs folder keeps them. The

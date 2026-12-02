@@ -1,7 +1,13 @@
 package com.saveslots.launcher
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 
 /**
  * What a launcher integration shows in SaveSlots setup ([LauncherIntegration.setup]): a status line
@@ -20,6 +26,20 @@ interface LauncherSetup {
     /** The launcher's settings page; fill [modifier] (the area below setup's title bar). */
     @Composable
     fun Page(host: SetupHost, modifier: Modifier)
+
+    /**
+     * Its step in SaveSlots' setup wizard (first launch after installing): set the launcher up
+     * from scratch, reusing what earlier installs left behind where it can, then call [onDone].
+     * B goes back from the wizard's first screen unless the step handles it (BackHandler).
+     * By default the settings page with a Done button.
+     */
+    @Composable
+    fun Wizard(host: SetupHost, modifier: Modifier, onDone: () -> Unit) {
+        Column(modifier) {
+            Page(host, Modifier.weight(1f).fillMaxWidth())
+            Button(onClick = onDone, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("Done") }
+        }
+    }
 }
 
 /** A launcher's state for its row; [attention] shows it highlighted (something to do). */
@@ -30,6 +50,6 @@ interface SetupHost {
     /** Opens the system folder picker; [onPicked] gets the chosen folder's path. */
     fun pickFolder(onPicked: (path: String) -> Unit)
 
-    /** Shows a message in setup's dialog. */
-    fun showMessage(text: String)
+    /** Shows a message in setup's dialog; [onDismiss] runs when the user closes it. */
+    fun showMessage(text: String, onDismiss: () -> Unit = {})
 }

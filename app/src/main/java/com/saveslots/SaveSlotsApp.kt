@@ -1,9 +1,11 @@
 package com.saveslots
 
 import android.app.Application
+import android.util.Log
 import androidx.room.Room
 import com.saveslots.data.db.AppDatabase
 import com.saveslots.data.preferences.AppPreferences
+import com.saveslots.data.repository.ConfigStore
 import com.saveslots.data.repository.SlotStore
 import com.saveslots.domain.EmulatorDefinitionLoader
 import com.saveslots.domain.EmulatorDetector
@@ -16,8 +18,19 @@ import com.saveslots.launcher.esde.EsDeCatalog
 import com.saveslots.launcher.esde.EsDeIntegration
 import com.saveslots.domain.SaveSetManager
 import com.saveslots.domain.saveinfo.SaveInfoService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import java.io.File
 
 class SaveSlotsApp : Application() {
+
+    /** Work that outlives any screen (the config autosave). Lives as long as the process. */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val database by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "saveslots.db")
@@ -29,7 +42,8 @@ class SaveSlotsApp : Application() {
     val prefs by lazy { AppPreferences(this) }
     val slotStore by lazy { SlotStore(database.saveSlotDao(), prefs) }
     val profiles by lazy { database.profileDao() }
-    val definitions by lazy { EmulatorDefinitionLoader(this) }
+    val config by lazy { ConfigStore(database, prefs) }
+    val definitions by lazy { EmulatorDefinitionLoader(this) { File(rootDir, "emulators") } }
     val detector by lazy { EmulatorDetector(this, definitions) }
     val saveSets by lazy { SaveSetManager() }
     val locationGuesser by lazy { SaveLocationGuesser(saveSets) }
@@ -47,4 +61,52 @@ class SaveSlotsApp : Application() {
 
     /** Which profile plays launches that name none (other launchers; set by the launch wizard). */
     val launchRules by lazy { LaunchRules(database.launchRuleDao(), profiles) }
+
+    /** SaveSlots' folder (config/, emulators/), kept current from the preference. */
+    @Volatile var rootDir = File(AppPreferences.DEFAULT_ROOT_DIR)
+        private set
+
+    /**
+     * Whether setup is done (false: the setup wizard shows); null until known. An install from
+     * before the wizard existed counts as done if it has any setup.
+     */
+    val setupDone: StateFlow<Boolean?> by lazy {
+        flow {
+            prefs.markSetupDoneIfConfigured(hasProfiles = profiles.allNow().isNotEmpty())
+            emitAll(prefs.setupDone)
+        }.stateIn(appScope, SharingStarted.Eagerly, null)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs.rootDir.onEach { rootDir = File(it); definitions.invalidate() }.launchIn(appScope)
+        autosaveConfig()
+    }
+
+    /**
+     * Once setup is done, every change to the setup (profiles, launch rules, per-game tracking,
+     * settings) is written to the config file, a second after the last one. Not before: a fresh
+     * install's empty database must not overwrite the config the wizard is about to restore.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    private fun autosaveConfig() {
+        setupDone.flatMapLatest { done ->
+            if (done != true) emptyFlow()
+            else combine(
+                profiles.all(), database.launchRuleDao().all(), database.saveSlotDao().allTracking(),
+                prefs.portable, prefs.rootDir
+            ) { _, _, _, _, root -> root }
+                // Inside flatMapLatest, so a save still pending is dropped when the wizard starts.
+                .debounce(1000)
+        }
+            .onEach { root ->
+                runCatching { config.save(File(root)) }
+                    .onFailure { Log.e(TAG, "Saving the config to $root failed", it) }
+            }
+            .launchIn(appScope)
+    }
+
+    private companion object {
+        const val TAG = "SaveSlots"
+    }
 }

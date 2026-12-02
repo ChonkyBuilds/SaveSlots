@@ -10,12 +10,11 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.InputStream
 
-/** Loads save definitions: bundled assets first, then the user dir (same id overrides). */
-class EmulatorDefinitionLoader(private val context: Context) {
-
-    companion object {
-        const val USER_DIR = "/storage/emulated/0/SaveSlots/emulators"
-    }
+/**
+ * Loads save definitions: bundled assets first, then [userDir] (`{SaveSlots folder}/emulators`;
+ * same id overrides).
+ */
+class EmulatorDefinitionLoader(private val context: Context, private val userDir: () -> File) {
 
     @Volatile private var cache: List<EmulatorDefinition>? = null
 
@@ -35,7 +34,7 @@ class EmulatorDefinitionLoader(private val context: Context) {
             runCatching { context.assets.open("emulators/$name").use(::parse) }
                 .onSuccess { byId[it.id] = it }
         }
-        File(USER_DIR).listFiles { f -> f.extension == "xml" }?.forEach { file ->
+        userDir().listFiles { f -> f.extension == "xml" }?.forEach { file ->
             runCatching { file.inputStream().use(::parse) }
                 .onSuccess { byId[it.id] = it }
         }

@@ -21,6 +21,7 @@ import java.io.File
  */
 data class SetupUiState(
     val slotsDir: String = "",
+    val rootDir: String = "",
     val launchDelayMs: Int = 0,
     val message: String? = null,
     val slotsFolderChoice: SlotStore.RootChange? = null,  // asking how to change the slot folder
@@ -40,7 +41,8 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            _state.update { it.copy(slotsDir = prefs.slotsDir.first(), launchDelayMs = prefs.launchDelayMs.first()) }
+            _state.update { it.copy(slotsDir = prefs.slotsDir.first(), launchDelayMs = prefs.launchDelayMs.first(),
+                rootDir = prefs.rootDir.first()) }
         }
         combine(c.launchRules.all(), c.profiles.all()) { rules, profiles ->
             val byId = profiles.associateBy { it.id }
@@ -106,6 +108,9 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
 
     /** null = back to the standard Android gamepad codes. */
     fun setButtonMapping(m: ButtonMapping?) = viewModelScope.launch { prefs.setButtonMapping(m) }
+
+    /** Shows the setup wizard (MainActivity shows it while setup isn't done); it can be cancelled. */
+    fun rerunWizard() = viewModelScope.launch { prefs.setSetupDone(false, rerun = true) }
 
     /** Forget a launch-wizard setup; the next launch from there runs the wizard again. */
     fun removeRule(key: String) = viewModelScope.launch { c.launchRules.remove(key) }

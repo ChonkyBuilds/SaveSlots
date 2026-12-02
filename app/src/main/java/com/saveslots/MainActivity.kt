@@ -23,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import com.saveslots.data.model.LaunchRequest
 import com.saveslots.launcher.LaunchContract
 import com.saveslots.ui.SaveSlotsNavHost
+import com.saveslots.ui.SetupWizard
 import com.saveslots.ui.input.GamepadDispatcher
 import com.saveslots.ui.input.LocalGamepad
 import kotlinx.coroutines.launch
@@ -62,7 +63,18 @@ class MainActivity : ComponentActivity() {
             }
             SaveSlotsTheme { CompositionLocalProvider(LocalGamepad provides gamepad) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    if (!hasPermission) {
+                    // The wizard runs first after installing (and when started again from setup); a
+                    // game launch arriving meanwhile waits in `request` until it's done.
+                    val setupDone by (application as SaveSlotsApp).setupDone.collectAsState()
+                    if (setupDone == null) {
+                        // Still reading the settings (a moment): show nothing rather than flash the wizard.
+                    } else if (setupDone == false) {
+                        SetupWizard(
+                            hasStoragePermission = hasPermission,
+                            onGrantStorage = ::requestStoragePermission,
+                            onExit = ::finish
+                        )
+                    } else if (!hasPermission) {
                         com.saveslots.ui.PermissionRationale(onGrant = ::requestStoragePermission)
                     } else {
                         // A new launch starts a fresh navigation graph (and fresh ViewModels).

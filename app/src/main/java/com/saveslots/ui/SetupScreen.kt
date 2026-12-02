@@ -63,9 +63,10 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
         folderPicker.launch(null)
     }
     // What setup lends a launcher integration's page.
+    var afterMessage by remember { mutableStateOf<() -> Unit>({}) }
     val host = object : SetupHost {
         override fun pickFolder(onPicked: (path: String) -> Unit) = pickFolder(onPicked)
-        override fun showMessage(text: String) { vm.message(text) }
+        override fun showMessage(text: String, onDismiss: () -> Unit) { afterMessage = onDismiss; vm.message(text) }
     }
 
     var wizardButtons by remember { mutableStateOf<List<PadButton>?>(null) }   // non-null: wizard open
@@ -121,6 +122,13 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
                         FolderRow("Save slots folder", state.slotsDir) { pickFolder(vm::setSlotsDir) }
                         DelayStepper(state.launchDelayMs, vm::setLaunchDelay)
                         RunningCheckStatus()
+                        // SaveSlots' own folder (config, emulator definitions) is chosen there.
+                        IntegrationRow(
+                            "Run the setup wizard again",
+                            "SaveSlots folder: ${state.rootDir}",
+                            attention = false,
+                            onOpen = vm::rerunWizard
+                        )
                     }
                 }
             item {
@@ -228,9 +236,10 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
         )
     }
     state.message?.let { msg ->
+        fun close() { vm.clearMessage(); afterMessage().also { afterMessage = {} } }
         PadConfirmDialog(
             title = "SaveSlots", text = msg, confirmLabel = "OK", dismissLabel = null,
-            onConfirm = vm::clearMessage, onDismiss = vm::clearMessage
+            onConfirm = ::close, onDismiss = ::close
         )
     }
 
