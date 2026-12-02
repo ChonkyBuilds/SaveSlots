@@ -3,7 +3,7 @@
 ## Dev workflow (quick reference)
 
 `dev.ps1` in the repo root wraps the whole loop (Windows/PowerShell; it sets `JAVA_HOME` to Android
-Studio's bundled JDK, since this Gradle/AGP version needs Java 17+):
+Studio's bundled JDK, since this Gradle/AGP version needs Java 17+). See `docs/DEVELOPMENT.md`:
 
 ```powershell
 .\dev.ps1 pair <ip:pairPort> <code>   # one-time wireless-ADB pairing (usually auto-connects via mDNS after)

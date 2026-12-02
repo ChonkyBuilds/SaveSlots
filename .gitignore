@@ -21,3 +21,6 @@ local.properties
 # OS clutter
 .DS_Store
 Thumbs.db
+
+# Personal notes and Claude Code instructions (CLAUDE.local.md and other *.local.md)
+*.local.md

@@ -1,0 +1,60 @@
+# Developing SaveSlots
+
+Package `com.saveslots`, entry point `com.saveslots/.MainActivity`. Architecture and design notes
+are in [`CLAUDE.md`](../CLAUDE.md); launcher support in [`LAUNCHERS.md`](LAUNCHERS.md).
+
+## Requirements
+
+- Android Studio (its bundled JDK is used for builds: Gradle/AGP here needs Java 17+).
+- An Android 11+ device with USB or wireless debugging enabled (Developer options).
+- Optional: ES-DE and an emulator on the device to test real launches.
+
+## The dev loop: `dev.ps1`
+
+`dev.ps1` (Windows PowerShell) wraps building, installing and driving the app over ADB. It sets
+`JAVA_HOME` to `C:\Program Files\Android\Android Studio\jbr` and uses the SDK's `adb` from
+`%LOCALAPPDATA%\Android\Sdk`; adjust those two lines if yours are elsewhere.
+
+```powershell
+.\dev.ps1 pair <ip:pairPort> <code>   # one-time wireless pairing ("Pair device with pairing code")
+.\dev.ps1 connect <ip:port>           # connect to a paired device
+.\dev.ps1 install                     # build debug, install, grant permissions
+.\dev.ps1 fixture                     # fake DS game SSTest + fake DraStic saves (unfixture removes)
+.\dev.ps1 launch                      # simulate ES-DE launching the game through profile nds/drastic
+.\dev.ps1 run                         # install + launch
+.\dev.ps1 inspect                     # list stored slot files
+.\dev.ps1 logs                        # stream the app's logcat
+.\dev.ps1 screenshot shot.png         # grab the device screen
+.\dev.ps1 reset                       # clear the app's DB and settings (slot files are kept)
+.\dev.ps1 release                     # signed release APK, copied to the Desktop
+```
+
+`-Rom <path>` and `-Profile <system/slug>` change the simulated launch; the profile must be enabled
+in SaveSlots' setup first. Test slot logic with fake games (`fixture`), never with real saves.
+
+On other platforms, the equivalents are `./gradlew installDebug` plus the `adb` commands in
+`dev.ps1` (each function is a few lines).
+
+## Permissions during development
+
+- `MANAGE_EXTERNAL_STORAGE` is an AppOps permission (not a runtime one):
+  `adb shell appops set com.saveslots MANAGE_EXTERNAL_STORAGE allow`.
+- The "emulator still running" check needs `DUMP` and `PACKAGE_USAGE_STATS`, which only ADB can
+  grant: `adb shell pm grant com.saveslots android.permission.DUMP` (and the same for
+  `PACKAGE_USAGE_STATS`). Without them the check is skipped.
+
+`dev.ps1 install` does all three.
+
+## Logs and debugging
+
+- Some handhelds drop logcat lines below error level, so the app's diagnostic logs use `Log.e`.
+- Use a debug build for breakpoints: release builds are minified by R8.
+- Slot files live in a normal folder (default `/storage/emulated/0/SaveSlots/saves`), so they can be
+  inspected directly with `adb shell` (`dev.ps1 inspect`).
+
+## Release signing
+
+Release builds are signed with a key kept outside the repo, in
+`~/.saveslots-signing/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`,
+`keyPassword`). Without that file the release APK is unsigned and won't install; create your own
+keystore (Android Studio → Build → Generate Signed App Bundle / APK) to build one.
