@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.SaveSlots" parent="Theme.AppCompat.DayNight.NoActionBar" />
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- The app's own colours from the first frame: the window (and Android 12+'s launch splash)
+         is the picker's dark navy (DeepNavy in ui/theme/Color.kt), not a white flash first. -->
+    <color name="window_background">#FF0A0E1A</color>
+
+    <style name="Theme.SaveSlots" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:statusBarColor">@color/window_background</item>
+        <item name="android:navigationBarColor">@color/window_background</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/window_background</item>
+    </style>
 </resources>

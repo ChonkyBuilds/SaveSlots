@@ -1,4 +1,4 @@
-﻿package com.saveslots.ui
+package com.saveslots.ui
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
@@ -23,7 +23,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import com.saveslots.data.model.SlotSort
 import com.saveslots.data.model.SortKey
 import androidx.compose.ui.layout.Layout
@@ -42,6 +46,9 @@ import com.saveslots.ui.theme.*
 
 /** Rows L / R jump at a time. */
 private const val PAGE_ROWS = 5
+/** Opening the picker: the progress bar's moves, then the screen's fade-in. */
+private const val PROGRESS_STEP_MS = 120
+private const val FADE_IN_MS = 150
 
 /** What the game menu (Start) does; see [GameMenu]. */
 class GameMenuActions(
@@ -169,7 +176,21 @@ fun SaveSlotScreen(
                 Brush.verticalGradient(listOf(DeepNavy, SlotBlueDark, DeepNavy))
             )
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        // Only the background and a progress bar until everything is ready (see
+        // SaveSlotViewModel.init), then the whole screen fades in at once. The bar glides between
+        // the loading steps and is let finish (full) before the screen replaces it.
+        val bar = remember { Animatable(0f) }
+        val target = if (state.isLoading) state.loadProgress else 1f
+        LaunchedEffect(target) { bar.animateTo(target, tween(PROGRESS_STEP_MS)) }
+        if (state.isLoading || bar.value < 1f) {
+            LoadingBar(progress = { bar.value }, step = state.loadStep)
+            return@Box
+        }
+        val shown = remember { Animatable(0f) }
+        // Two frames first: the selection and the scroll to it settle unseen.
+        LaunchedEffect(Unit) { withFrameNanos { }; withFrameNanos { }; shown.animateTo(1f, tween(FADE_IN_MS)) }
+
+        Column(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }) {
 
             // Top row: the game's name alone. Shrinks to fit, wraps to two lines on small screens,
             // and scrolls only if even that isn't enough.
@@ -196,7 +217,7 @@ fun SaveSlotScreen(
                 // Left: cover art and the actions for the selected row
                 Column(modifier = Modifier.weight(0.4f).fillMaxHeight()) {
                     CoverArtSection(
-                        coverPath = state.gameInfo?.coverArtPath,
+                        cover = state.cover,
                         modifier = Modifier.fillMaxWidth().weight(1f)
                     )
                     Spacer(modifier = Modifier.height(12.dp))
@@ -367,12 +388,41 @@ fun SaveSlotScreen(
     }
 }
 
+/**
+ * Opening the picker: a progress bar with what's being done underneath, in faint text sized to
+ * the screen (small on low-res handhelds, larger on big screens).
+ */
 @Composable
-private fun CoverArtSection(coverPath: String?, modifier: Modifier = Modifier) {
+private fun LoadingBar(progress: () -> Float, step: String) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val fontSize = (minOf(maxWidth, maxHeight).value / 36f).coerceIn(11f, 18f).sp
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            LinearProgressIndicator(
+                progress = progress,
+                color = AccentCyan,
+                trackColor = CardBorder,
+                drawStopIndicator = {},
+                gapSize = 0.dp,
+                modifier = Modifier.fillMaxWidth(0.4f).height(6.dp).clip(RoundedCornerShape(3.dp))
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                step,
+                color = TextSecondary.copy(alpha = 0.7f),
+                fontSize = fontSize,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun CoverArtSection(cover: ImageBitmap?, modifier: Modifier = Modifier) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        if (coverPath != null) {
-            AsyncImage(
-                model = coverPath,
+        if (cover != null) {
+            Image(
+                bitmap = cover,
                 contentDescription = "Cover art",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier

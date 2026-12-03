@@ -178,6 +178,11 @@ app/src/main/
   slot ("Default save" for a game with no slots). The capture runs when the picker opens
   (skipped while the emulator is running) and again before a load (a no-op if unchanged); SaveSlots
   isn't running during play. A slot's "Saved" time is the save file's mtime at capture.
+- **The picker appears complete.** `SaveSlotViewModel.init` prepares everything the first screen
+  shows (metadata + cover decoded in parallel with sync, backup on open and the slots' save info)
+  before `isLoading` turns false; until then a progress bar (`loadProgress`, per step), then the
+  screen fades in at once. The theme's window/splash background is the app's navy.
+  Anything shown at the first frame must be loaded there, not afterwards.
 - **Swaps are verified, not timed.** Copies are fsynced; a capture is committed only if the copy's
   hash equals the live hash taken just before it, and a restore must make the live hash equal the
   slot's stored copy. Each gets 2 attempts, then the load fails without launching (a failed restore

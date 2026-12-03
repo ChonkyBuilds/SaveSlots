@@ -1,7 +1,12 @@
 package com.saveslots.ui
 
 import android.app.Application
+import android.graphics.drawable.BitmapDrawable
 import android.util.Log
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import coil.imageLoader
+import coil.request.ImageRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.saveslots.SaveSlotsApp
@@ -21,6 +26,7 @@ import com.saveslots.domain.saveinfo.GameId
 import com.saveslots.domain.saveinfo.InfoField
 import com.saveslots.domain.saveinfo.SaveInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -32,7 +38,10 @@ import java.util.*
 
 data class SaveSlotUiState(
     val isLoading: Boolean = true,
+    val loadProgress: Float = 0f,          // 0..1 while isLoading: how far opening the picker has got
+    val loadStep: String = "Reading game info",   // what it's doing, under the progress bar
     val gameInfo: GameInfo? = null,
+    val cover: ImageBitmap? = null,        // gameInfo's cover art, decoded (null: none or unreadable)
     val emulatorName: String? = null,
     val slots: List<SaveSlotUi> = emptyList(),   // in [sort] order
     val sort: SlotSort = SlotSort.DEFAULT,
@@ -116,14 +125,28 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             game = withContext(Dispatchers.IO) { container.saveInfo.identify(r.romFile, p.system) { r.titleId } }
             hiddenInfo = repo.tracking(r.gameKey).hiddenInfo
                 .mapNotNull { n -> InfoField.entries.firstOrNull { it.name == n } }.toSet()
-            _state.update { it.copy(infoFields = infoFieldsUi()) }
+            _state.update { it.copy(infoFields = infoFieldsUi(), loadProgress = 0.15f, loadStep = "Checking save slots") }
 
-            // From the launcher that called (ES-DE's gamelist / media, …), else the ROM's file name.
-            val gameInfo = container.launchers.metadata(r.romFile, p.system, request.launcherId)
-            _state.update { it.copy(gameInfo = gameInfo, emulatorName = p.sourceLabel) }
-
-            // The slot folder is the source of truth: update the database from it before showing anything.
+            // Everything the first screen shows is prepared before it appears (isLoading stays
+            // true until the first slot list), so nothing pops in afterwards. In parallel:
+            // the game's name and cover art from the launcher that called (ES-DE's gamelist /
+            // media, …; else the ROM's file name), the cover decoded ready to draw…
+            val meta = async {
+                val info = container.launchers.metadata(r.romFile, p.system, request.launcherId)
+                info to info?.coverArtPath?.let { loadCover(it) }
+            }
+            // …and the slots: the slot folder is the source of truth, so update the database
+            // from it, back up the live save (which can change the list), and read what each
+            // slot's save says.
             val synced = syncFromFolder()
+            _state.update { it.copy(loadProgress = 0.45f, loadStep = "Backing up the current save") }
+            if (synced) backUpOnOpen()
+            _state.update { it.copy(loadProgress = 0.7f, loadStep = "Reading save details") }
+            runCatching { readInfo(repo.slotsForGame(r.gameKey).first().mapNotNull { it.contentHash?.let { h -> it.id to h } }) }
+                .onFailure { Log.e(TAG, "Save info on open failed", it) }
+            _state.update { it.copy(loadProgress = 0.85f, loadStep = "Loading cover art") }
+            val (gameInfo, cover) = meta.await()
+            _state.update { it.copy(gameInfo = gameInfo, cover = cover, emulatorName = p.sourceLabel, loadProgress = 1f) }
 
             combine(repo.slotsForGame(r.gameKey), repo.gameFlow(r.gameKey), container.prefs.slotSort) { slots, game, sort ->
                 sort to sorted(slots.map { it.toUi(isActive = it.id == game?.activeSlotId) }, sort)
@@ -131,8 +154,6 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(isLoading = false, slots = slotUis, sort = sort) }
                 loadInfo(slotUis)
             }.launchIn(viewModelScope)
-
-            if (synced) backUpOnOpen()
 
             // Setup (reachable from here) can switch to another SaveSlots folder: rebuild from that one.
             container.prefs.rootDir.distinctUntilChanged().drop(1)
@@ -550,23 +571,41 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Read the save info of slots not seen yet (by content), then show it. */
     private fun loadInfo(slots: List<SaveSlotUi>) {
-        val g = game ?: return
-        val key = rom?.gameKey ?: return
-        val missing = slots.filter { it.hash != null && !infoByHash.containsKey(it.hash) }
-        if (missing.isEmpty()) return
+        if (slots.none { it.hash != null && !infoByHash.containsKey(it.hash) }) return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                for (slot in missing) {
-                    // Under the slot lock: a capture swaps the slot's folder.
-                    val info = runCatching {
-                        syncLock.withLock { container.saveInfo.read(g, repo.saveDir(key, slot.id)) }
-                    }.getOrNull()
-                    infoByHash[slot.hash!!] = info ?: SaveInfo()
-                }
-            }
+            readInfo(slots.mapNotNull { s -> s.hash?.let { s.id to it } })
             showInfo()
         }
     }
+
+    /** Read the save info of the (slot id, hash) pairs not cached yet. */
+    private suspend fun readInfo(slots: List<Pair<Long, String>>) {
+        val g = game ?: return
+        val key = rom?.gameKey ?: return
+        val missing = slots.filter { !infoByHash.containsKey(it.second) }
+        if (missing.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            for ((id, hash) in missing) {
+                // Under the slot lock: a capture swaps the slot's folder.
+                val info = runCatching {
+                    syncLock.withLock { container.saveInfo.read(g, repo.saveDir(key, id)) }
+                }.getOrNull()
+                infoByHash[hash] = info ?: SaveInfo()
+            }
+        }
+    }
+
+    /**
+     * The cover art decoded off the main thread, at most [COVER_PX] on its long side, so the
+     * picker shows it in its first frame (an AsyncImage would fade it in afterwards).
+     */
+    private suspend fun loadCover(path: String): ImageBitmap? = runCatching {
+        val app = getApplication<Application>()
+        val result = app.imageLoader.execute(
+            ImageRequest.Builder(app).data(File(path)).size(COVER_PX).allowHardware(false).build()
+        )
+        (result.drawable as? BitmapDrawable)?.bitmap?.asImageBitmap()?.also { it.prepareToDraw() }
+    }.onFailure { Log.e(TAG, "Cover art failed: $path", it) }.getOrNull()
 
     /** Re-render every slot's info line (new info read, or fields shown / hidden). */
     private fun showInfo() = _state.update { s ->
@@ -596,5 +635,6 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val TAG = "SaveSlots"
         const val ATTEMPTS = 2
+        const val COVER_PX = 720
     }
 }
