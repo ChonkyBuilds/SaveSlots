@@ -3,9 +3,9 @@
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -108,12 +108,19 @@ fun SaveSlotScreen(
         prevSlots = slots
     }
 
-    // Rows scroll themselves fully into view when selected (see slotRow). A row far off-screen isn't
-    // composed yet, so jump to it first; wait a frame so a just-created row has been laid out.
+    // Keep the selected row fully in view: when the selection moves, and again whenever the list's
+    // height changes (its first layout, the title or bottom bar settling), which on opening could
+    // otherwise leave the active slot below the edge. The first reveal jumps; later ones animate.
     val listState = rememberLazyListState()
-    LaunchedEffect(sel) {
-        withFrameNanos { }
-        if (listState.layoutInfo.visibleItemsInfo.none { it.index == sel }) listState.animateScrollToItem(sel)
+    var revealed by remember { mutableStateOf(false) }
+    LaunchedEffect(sel, state.isLoading) {
+        if (state.isLoading) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.viewportSize }.collect { size ->
+            if (size.height == 0) return@collect
+            withFrameNanos { }   // a just-created row has been laid out
+            listState.reveal(sel, animate = revealed)
+            revealed = true
+        }
     }
 
     // Names are display labels only (files are stored by slot id), but duplicates make it easy to
@@ -573,14 +580,28 @@ private fun SortDialog(current: SlotSort, onPick: (SlotSort) -> Unit, onDismiss:
 
 private val RowShape = RoundedCornerShape(10.dp)
 
-/** Selected row: cyan outline, lighter background, and scrolled fully into view. */
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * Scrolls the least needed to show row [index] whole (a row taller than the list: its top). A row
+ * not composed yet is jumped to first, which puts it at the top.
+ */
+private suspend fun LazyListState.reveal(index: Int, animate: Boolean) {
+    if (layoutInfo.visibleItemsInfo.none { it.index == index }) scrollToItem(index)
+    val info = layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+    val bottom = info.viewportEndOffset
+    val delta = when {
+        item.offset < 0 -> item.offset
+        item.offset + item.size > bottom -> minOf(item.offset + item.size - bottom, item.offset)
+        else -> 0
+    }
+    if (delta == 0) return
+    if (animate) animateScrollBy(delta.toFloat()) else scrollBy(delta.toFloat())
+}
+
+/** Selected row: cyan outline, lighter background (the list keeps it in view: [reveal]). */
 @Composable
 private fun Modifier.slotRow(isSelected: Boolean, onClick: () -> Unit): Modifier {
-    val bring = remember { BringIntoViewRequester() }
-    LaunchedEffect(isSelected) { if (isSelected) bring.bringIntoView() }
     return this
-        .bringIntoViewRequester(bring)
         .fillMaxWidth()
         .clip(RowShape)
         .background(if (isSelected) CardSurface else CardSurface.copy(alpha = 0.45f))
