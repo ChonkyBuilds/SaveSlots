@@ -178,8 +178,9 @@ private fun PermissionsStep(granted: Boolean, onGrant: () -> Unit, onContinue: (
         PermissionCard(
             "Running-emulator check", runningCheck, required = false,
             "Lets SaveSlots warn you when an emulator still has a game open in the background (it could " +
-                "write that game's save over the slot you load). Android only lets a PC grant it, once; " +
-                "you can do it any time later:"
+                "write that game's save over the slot you load). Android doesn't let apps turn it on: " +
+                "run ${EmulatorLauncher.GRANT_SCRIPT} (SaveSlots puts it in its folder) once as root, " +
+                "e.g. with your handheld's script tool, or from a PC. Any time later is fine:"
         ) {
             Text(EmulatorLauncher.GRANT_COMMAND, color = TextPrimary, fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.bodySmall)

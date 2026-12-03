@@ -4,6 +4,10 @@ package com.saveslots.ui
 
 import com.saveslots.SaveSlotsApp
 import com.saveslots.domain.EmulatorLauncher
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyListState
@@ -126,7 +130,7 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
                             style = MaterialTheme.typography.bodySmall, color = TextSecondary
                         )
                         DelayStepper(state.launchDelayMs, vm::setLaunchDelay)
-                        RunningCheckStatus()
+                        RunningCheckStatus(state.rootDir)
                         IntegrationRow(
                             "Run the setup wizard again",
                             "Permissions, SaveSlots folder and launchers, step by step",
@@ -390,19 +394,41 @@ private fun ButtonWizard(
 /** Launch delay as a stepper: ◀▶ adjust it when focused (a text field is unusable with a controller). */
 /** Whether SaveSlots may detect an emulator left running (see EmulatorLauncher.isRunning). */
 @Composable
-private fun RunningCheckStatus() {
+private fun RunningCheckStatus(rootDir: String) {
     val context = LocalContext.current
     // Re-checked on every recomposition (cheap).
     val on = (context.applicationContext as SaveSlotsApp).emulatorLauncher.canDetectRunning(context)
-    val text = if (on) {
-        "Running-emulator check: on. Before swapping saves, SaveSlots warns if the emulator " +
-            "still has a game open."
-    } else {
-        "Running-emulator check: off. Optional: to be warned when an emulator still has a game " +
-            "open (it could overwrite the swapped save), run once from a PC:\n" +
-            EmulatorLauncher.GRANT_COMMAND
+    // Off: put the script that turns it on into the SaveSlots folder (again if the folder changed).
+    var script by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(rootDir, on) {
+        if (on || rootDir.isEmpty()) return@LaunchedEffect
+        script = withContext(Dispatchers.IO) {
+            runCatching { EmulatorLauncher.writeGrantScript(File(rootDir), context.packageName).path }
+                .onFailure { Log.e("SaveSlots", "Writing the grant script failed", it) }.getOrNull()
+        }
     }
-    Text(text, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+    if (on) {
+        Text(
+            "Running-emulator check: on. Before swapping saves, SaveSlots warns if the emulator " +
+                "still has a game open.",
+            color = TextSecondary, style = MaterialTheme.typography.bodySmall
+        )
+        return
+    }
+    val path = script
+    Column {
+        Text(
+            "Running-emulator check: off. Optional: to be warned when an emulator still has a game " +
+                "open (it could overwrite the swapped save), run this script once as root (many " +
+                "handhelds have a tool for running scripts as root), or from a PC with " +
+                "adb shell sh <the script>:",
+            color = TextSecondary, style = MaterialTheme.typography.bodySmall
+        )
+        Text(
+            path ?: EmulatorLauncher.GRANT_COMMAND,
+            color = TextPrimary, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall
+        )
+    }
 }
 
 @Composable

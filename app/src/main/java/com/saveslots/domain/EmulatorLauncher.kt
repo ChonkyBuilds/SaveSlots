@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Process
 import android.util.Log
+import java.io.File
 import com.saveslots.launcher.LaunchContract
 
 class EmulatorLauncher {
@@ -21,6 +22,44 @@ class EmulatorLauncher {
         /** Enables [isRunning]; run once from a PC. */
         const val GRANT_COMMAND = "adb shell \"pm grant com.saveslots android.permission.DUMP; " +
             "pm grant com.saveslots android.permission.PACKAGE_USAGE_STATS\""
+
+        /**
+         * The same grant as a script in the SaveSlots folder, for running on the device: many
+         * handhelds have a tool that runs scripts as root (root may grant what adb may), or from
+         * a PC: `adb shell sh <path>`. Written by [writeGrantScript].
+         */
+        const val GRANT_SCRIPT = "grant-running-check.sh"
+
+        private fun grantScript(pkg: String) = """
+            |#!/system/bin/sh
+            |# SaveSlots: turns on the running-emulator check, which warns you when an emulator
+            |# still has a game open in the background (it could write that game's save over the
+            |# slot you load). Run it once, as root (e.g. your handheld's "run script as root"
+            |# tool) or from a PC:  adb shell sh /path/to/$GRANT_SCRIPT
+            |# It only grants SaveSlots two permissions, DUMP and PACKAGE_USAGE_STATS, which let it
+            |# read Android's list of open apps. Uninstalling SaveSlots removes them.
+            |if pm grant $pkg android.permission.DUMP &&
+            |   pm grant $pkg android.permission.PACKAGE_USAGE_STATS; then
+            |    echo "SaveSlots: running-emulator check turned on."
+            |else
+            |    echo "SaveSlots: failed. Run this as root or with adb shell."
+            |    exit 1
+            |fi
+            |""".trimMargin()
+
+        /**
+         * Writes [GRANT_SCRIPT] into the SaveSlots folder [home] (unless it's there already, as
+         * is) and returns it. Blocking. Plain LF line endings: Android's shell runs it.
+         */
+        fun writeGrantScript(home: File, pkg: String): File {
+            val file = File(home, GRANT_SCRIPT)
+            val text = grantScript(pkg) + "\n"
+            if (!(file.isFile && file.readText() == text)) {
+                home.mkdirs()
+                file.writeText(text)
+            }
+            return file
+        }
     }
 
     /**

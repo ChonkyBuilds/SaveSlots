@@ -93,6 +93,10 @@ class SaveSlotsApp : Application() {
         appScope.launch {
             runCatching { slotStore.lock.withLock { SlotStore.adoptLooseSlots(File(prefs.rootDir.first())) } }
                 .onFailure { Log.e(TAG, "Moving loose slots failed", it) }
+            // The script that turns on the running-emulator check, ready in the SaveSlots folder.
+            if (setupDone.filterNotNull().first() && !emulatorLauncher.canDetectRunning(this@SaveSlotsApp))
+                runCatching { EmulatorLauncher.writeGrantScript(File(prefs.rootDir.first()), packageName) }
+                    .onFailure { Log.e(TAG, "Writing the grant script failed", it) }
         }
         autosaveConfig()
     }

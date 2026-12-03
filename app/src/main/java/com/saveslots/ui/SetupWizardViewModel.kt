@@ -2,6 +2,7 @@ package com.saveslots.ui
 
 import android.app.Application
 import android.util.Log
+import com.saveslots.domain.EmulatorLauncher
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.saveslots.SaveSlotsApp
@@ -101,6 +102,9 @@ class SetupWizardViewModel(app: Application) : AndroidViewModel(app) {
                 if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Can't create $root.")
                 if (!dir.canWrite()) throw IOException("Can't write to $root.")
                 c.slotStore.lock.withLock { SlotStore.adoptLooseSlots(dir) }
+                if (!c.emulatorLauncher.canDetectRunning(c))
+                    runCatching { EmulatorLauncher.writeGrantScript(dir, c.packageName) }
+                        .onFailure { Log.e(TAG, "Writing the grant script failed", it) }
                 prefs.setRootDir(root)
                 if (appliedRoot != root) {
                     val restored = c.config.restore(dir)

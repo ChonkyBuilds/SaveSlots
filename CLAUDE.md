@@ -196,8 +196,11 @@ app/src/main/
   mistake rather than fixing it. No closing/killing on purpose: an app's `am kill` / `force-stop`
   of another app does nothing on Android 14 (verified), and killing would lose saves still held in
   memory. It needs
-  DUMP + PACKAGE_USAGE_STATS, both grantable only via `adb shell pm grant` (dev.ps1 install does it);
-  without them the check is skipped. dumpsys needs the usage-stats *permission*, not just the AppOp
+  DUMP + PACKAGE_USAGE_STATS, both grantable only via `pm grant` as shell or root (dev.ps1 install
+  does it); without them the check is skipped. For users, SaveSlots writes
+  `grant-running-check.sh` into the SaveSlots folder while the check is off (app start, setup page,
+  wizard folder step; `EmulatorLauncher.writeGrantScript`): run as root with a handheld's script
+  tool, or `adb shell sh <path>`. dumpsys needs the usage-stats *permission*, not just the AppOp
   that Settings → Usage access sets.
 
 ### Slot storage layout

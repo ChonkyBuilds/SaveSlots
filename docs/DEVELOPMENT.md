@@ -41,7 +41,8 @@ On other platforms, the equivalents are `./gradlew installDebug` plus the `adb` 
   `adb shell appops set com.saveslots MANAGE_EXTERNAL_STORAGE allow`.
 - The "emulator still running" check needs `DUMP` and `PACKAGE_USAGE_STATS`, which only ADB can
   grant: `adb shell pm grant com.saveslots android.permission.DUMP` (and the same for
-  `PACKAGE_USAGE_STATS`). Without them the check is skipped.
+  `PACKAGE_USAGE_STATS`). Without them the check is skipped. Users get the same grant as
+  `grant-running-check.sh` in the SaveSlots folder (run it as root, or `adb shell sh <path>`).
 
 `dev.ps1 install` does all three.
 
