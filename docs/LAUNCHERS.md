@@ -26,10 +26,13 @@ for RetroArch that includes the core). SaveSlots needs:
 | What | How |
 |---|---|
 | The ROM | `ROM_PATH` extra with its file path, or the intent's data as a `file://` or device-storage `content://` URI |
-| `SS_PROFILE` extra | Optional: a profile ID from SaveSlots setup (shown on each ES-DE emulator card, e.g. `nds/drastic`) to skip the wizard and use that setup |
+| `SS_PROFILE` extra | Optional: a launch option ID from SaveSlots setup (shown on each ES-DE emulator card, e.g. `nds/drastic`) to skip the wizard and use that platform and app |
 
-After a slot is chosen, SaveSlots relays the intent unchanged, minus the two extras above, to the
-emulator chosen in the wizard (or named by the profile). Equivalent `adb` command, for testing:
+Without `SS_PROFILE`, the first launch from a ROM's folder runs the launch wizard: which app, which
+platform, and (while SaveSlots' guess for that app isn't confirmed) where it keeps saves. Its
+answer is remembered for the folder or the ROM. Where an app keeps a platform's saves is shared by
+every launcher (Setup → Emulators). After a slot is chosen, SaveSlots relays the intent unchanged,
+minus the extras above, to the emulator chosen in the wizard (or named by the launch option). Equivalent `adb` command, for testing:
 
 ```sh
 adb shell am start -n com.saveslots/.MainActivity \
@@ -42,8 +45,10 @@ Notes:
   emulators read ROMs through their own folder access).
 - If your launcher starts emulators with `ACTIVITY_CLEAR_TASK` / `CLEAR_TOP`, keep those flags:
   SaveSlots passes them on to the emulator.
-- To have the wizard recognise another emulator, add an `<app component="package/.Activity"/>`
-  line to its save definition (`app/src/main/assets/emulators/`).
+- To have SaveSlots know where another emulator keeps saves, add an `<app package="…"/>` line to
+  a save definition (`app/src/main/assets/emulators/`, format at the top of `drastic.xml`), or put
+  a definition in `{SaveSlots folder}/emulators/`. Without one the app still works: each game's
+  save files are picked once in the slot picker.
 
 ## Adding a launcher integration (for contributors)
 
@@ -67,6 +72,8 @@ interface LauncherIntegration {                     // launcher/LauncherIntegrat
     suspend fun metadata(rom: File, system: String): GameInfo? = null   // name + cover art
     val config: LauncherConfig? get() = null        // write SaveSlots' entries into its config
     val setup: LauncherSetup? get() = null          // its row, page and wizard step in setup
+    suspend fun platforms(): Set<String> = emptySet()           // platforms it has games for
+    suspend fun roms(platform: String): List<File> = emptyList()  // those games (save guesses, counts)
 }
 ```
 
@@ -77,8 +84,10 @@ interface LauncherIntegration {                     // launcher/LauncherIntegrat
 - **`metadata`**: the game's display name and cover image path from the launcher's own data
   (gamelists, media folders, databases), or null if you don't know the game (SaveSlots then shows
   the ROM's file name). Called off the main thread.
-- **`config`** (optional): `isWritten()` and `write(profiles)`. `write` gets every profile; write
-  only yours (`launcherId == id`, see Profiles).
+- **`config`** (optional): `isWritten()` and `write(profiles)`. `write` gets every launch option;
+  write only yours (`launcherId == id`, see Launch options).
+- **`platforms` / `roms`** (optional): the Emulators page lists the platforms you have games for
+  first, and guesses and counts existing saves from your ROMs. Platforms are ES-DE's system names.
 - **`setup`** (optional): see below.
 
 ### Setup: status row, page and wizard step
@@ -107,8 +116,10 @@ Where they appear:
   ticked (its old `es_systems.xml` entries), and finishes on "Write ES-DE configuration". A wizard
   should reuse what it finds (the launcher's config, your settings restored from SaveSlots' config
   file) rather than ask again.
-- `SetupHost` lends the system folder picker (`pickFolder`) and setup's message dialog
-  (`showMessage(text, onDismiss)`, e.g. to finish once the user has read what was written).
+- `SetupHost` lends the system folder picker (`pickFolder`), setup's message dialog
+  (`showMessage(text, onDismiss)`, e.g. to finish once the user has read what was written) and
+  `openEmulators()` (only where `canOpenEmulators`: setup, not the wizard) to link to the
+  Emulators page.
 - Keep state in your own view model: `viewModel<MyLauncherSetupViewModel>()` returns the same
   instance to `status`, `Page` and `Wizard` while setup (or the wizard) is open. Re-read your
   settings when the wizard opens: it may just have restored them.
@@ -124,15 +135,20 @@ saved in SaveSlots' config file (`{SaveSlots folder}/config/saveslots.json`) wit
 setup, so they survive reinstalling and the wizard finds them restored. ES-DE keeps its folder and
 ROMs folder there (`dir`, `romDir`).
 
-### Profiles
+### Launch options and emulator setups
 
-A profile (`ProfileEntity`) is one emulator for one system plus where it keeps saves; it's what a
-launch's `SS_PROFILE` names. Profiles you create carry `launcherId = id`, so your page, your
-status and `config.write` work with yours only (launch-wizard profiles have `launcherId = ""`).
-Prefix their ids with yours, `"mylauncher:nds/drastic"`, so they never collide with ES-DE's
-(`nds/drastic`). For the save location use `SaveLocationGuesser` and offer the change menu
-(`SaveFolderMenu`), as `EsDeSetupViewModel` does. Profiles are saved in the config file and
-restored with it.
+Your page only deals with **launch options**: a launch option (`LauncherProfileEntity`) is one
+emulator app for one platform as your launcher offers it, with the command written into its
+config; it's what a launch's `SS_PROFILE` names. Yours carry `launcherId = id`, so your page, your
+status and `config.write` work with yours only. Prefix their ids with yours,
+`"mylauncher:nds/drastic"`, so they never collide with ES-DE's (`nds/drastic`).
+
+Where the app keeps saves is not yours to store: that's its **emulator setup**
+(`EmulatorSetupEntity`, platform + package), shared by every launcher and edited in Setup →
+Emulators. When the user enables a launch option, call `emulatorSetups.ensure(platform, package,
+savesLike, roms)` so it gets SaveSlots' guess (marked for checking); show its state and link to
+the Emulators page, as `EsDeSetupViewModel` / `EsDeSetup` do. Both are saved in the config file
+and restored with it.
 
 Guidelines:
 

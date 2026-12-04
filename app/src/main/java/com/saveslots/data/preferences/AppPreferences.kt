@@ -1,7 +1,6 @@
 package com.saveslots.data.preferences
 
 import android.content.Context
-import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
@@ -14,56 +13,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "app_prefs",
-    // Run before the first read, so nothing ever sees the old keys.
-    produceMigrations = { listOf(LegacyLauncherKeys, LegacySlotsDir) }
-)
-
-/**
- * The slot folder used to be a setting of its own (`slots_dir`); now it's always `saves` in the
- * SaveSlots folder. An old slot folder named `saves` gives its parent as the SaveSlots folder; any
- * other becomes the SaveSlots folder itself, and its slots move into `saves`
- * (SlotStore.adoptLooseSlots).
- */
-private object LegacySlotsDir : DataMigration<Preferences> {
-    private val OLD = stringPreferencesKey("slots_dir")
-    private val ROOT = stringPreferencesKey("root_dir")
-
-    override suspend fun shouldMigrate(currentData: Preferences) = currentData.contains(OLD)
-
-    override suspend fun migrate(currentData: Preferences): Preferences =
-        currentData.toMutablePreferences().apply {
-            val old = java.io.File(this[OLD]!!)
-            this[ROOT] = if (old.name == "saves") old.parent ?: old.path else old.path
-            remove(OLD)
-        }.toPreferences()
-
-    override suspend fun cleanUp() {}
-}
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "app_prefs")
 
 /** Launcher-specific settings, prefixed `launcher.<id>.` (see [AppPreferences.launcher]). */
 private const val LAUNCHER_PREFIX = "launcher."
-
-/** Settings stored before launcher integrations had their own (old key → new key). */
-private val LEGACY_LAUNCHER_KEYS = mapOf("esde_dir" to "launcher.esde.dir", "rom_dir" to "launcher.esde.romDir")
-
-/** Moves [LEGACY_LAUNCHER_KEYS] to their new names, once. */
-private object LegacyLauncherKeys : DataMigration<Preferences> {
-    override suspend fun shouldMigrate(currentData: Preferences) =
-        LEGACY_LAUNCHER_KEYS.keys.any { currentData.contains(stringPreferencesKey(it)) }
-
-    override suspend fun migrate(currentData: Preferences): Preferences =
-        currentData.toMutablePreferences().apply {
-            for ((old, new) in LEGACY_LAUNCHER_KEYS) {
-                val value = this[stringPreferencesKey(old)] ?: continue
-                if (this[stringPreferencesKey(new)] == null) this[stringPreferencesKey(new)] = value
-                remove(stringPreferencesKey(old))
-            }
-        }.toPreferences()
-
-    override suspend fun cleanUp() {}
-}
 
 class AppPreferences(private val context: Context) {
 
@@ -123,9 +76,7 @@ class AppPreferences(private val context: Context) {
         PORTABLE_INTS.forEach { k -> if (j.has(k.name)) p[k] = j.getInt(k.name) else p.remove(k) }
         p.asMap().keys.filter { it.name.startsWith(LAUNCHER_PREFIX) }.forEach { p.remove(it) }
         for (name in j.keys()) {
-            // A config written before launchers had their own settings uses the old names.
-            val key = LEGACY_LAUNCHER_KEYS[name] ?: name
-            if (key.startsWith(LAUNCHER_PREFIX) && j.get(name) is String) p[stringPreferencesKey(key)] = j.getString(name)
+            if (name.startsWith(LAUNCHER_PREFIX) && j.get(name) is String) p[stringPreferencesKey(name)] = j.getString(name)
         }
     }
 
