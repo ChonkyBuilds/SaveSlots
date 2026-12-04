@@ -74,9 +74,6 @@ interface LaunchRuleDao {
     @Query("SELECT * FROM launch_rules WHERE `key` = :key")
     suspend fun get(key: String): LaunchRuleEntity?
 
-    @Query("SELECT COUNT(*) FROM launch_rules WHERE profileId = :profileId")
-    suspend fun countFor(profileId: String): Int
-
     @Upsert
     suspend fun upsert(rule: LaunchRuleEntity)
 
@@ -91,23 +88,45 @@ interface LaunchRuleDao {
 }
 
 @Dao
-interface ProfileDao {
+interface EmulatorSetupDao {
 
-    @Query("SELECT * FROM profiles ORDER BY system, esdeLabel")
-    fun all(): Flow<List<ProfileEntity>>
+    @Query("SELECT * FROM emulator_setups ORDER BY platform, packageName")
+    fun all(): Flow<List<EmulatorSetupEntity>>
 
-    @Query("SELECT * FROM profiles ORDER BY system, esdeLabel")
-    suspend fun allNow(): List<ProfileEntity>
+    @Query("SELECT * FROM emulator_setups ORDER BY platform, packageName")
+    suspend fun allNow(): List<EmulatorSetupEntity>
 
-    @Query("SELECT * FROM profiles WHERE id = :id")
-    suspend fun get(id: String): ProfileEntity?
+    @Query("SELECT * FROM emulator_setups WHERE platform = :platform AND packageName = :packageName")
+    suspend fun get(platform: String, packageName: String): EmulatorSetupEntity?
 
     @Upsert
-    suspend fun upsert(profile: ProfileEntity)
+    suspend fun upsert(setup: EmulatorSetupEntity)
 
-    @Query("DELETE FROM profiles WHERE id = :id")
+    @Query("DELETE FROM emulator_setups WHERE platform = :platform AND packageName = :packageName")
+    suspend fun delete(platform: String, packageName: String)
+
+    @Query("DELETE FROM emulator_setups")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface LauncherProfileDao {
+
+    @Query("SELECT * FROM launcher_profiles ORDER BY platform, label")
+    fun all(): Flow<List<LauncherProfileEntity>>
+
+    @Query("SELECT * FROM launcher_profiles ORDER BY platform, label")
+    suspend fun allNow(): List<LauncherProfileEntity>
+
+    @Query("SELECT * FROM launcher_profiles WHERE id = :id")
+    suspend fun get(id: String): LauncherProfileEntity?
+
+    @Upsert
+    suspend fun upsert(profile: LauncherProfileEntity)
+
+    @Query("DELETE FROM launcher_profiles WHERE id = :id")
     suspend fun delete(id: String)
 
-    @Query("DELETE FROM profiles")
+    @Query("DELETE FROM launcher_profiles")
     suspend fun deleteAll()
 }

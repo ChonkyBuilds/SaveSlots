@@ -1,9 +1,9 @@
 package com.saveslots.domain
 
-import com.saveslots.data.db.ProfileEntity
 import com.saveslots.data.model.CustomEntry
 import com.saveslots.data.model.EmulatorDefinition
 import com.saveslots.data.model.GameTracking
+import com.saveslots.data.model.SaveLayout
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -41,12 +41,16 @@ data class LiveEntry(val key: String, val isDir: Boolean, val file: File, val ro
 }
 
 /**
- * Moves save sets between the emulator's live location and a slot's stored copy, a folder
- * `{saveDir}/{entryIndex}/...` (where slots live is up to [com.saveslots.data.repository.SlotStore]).
- *
- * Slots are compared by a content hash rather than timestamps: copying resets mtimes and
- * handheld storage reports them unreliably.
+ * Where an emulator keeps one platform's saves, ready to use for a launch: the emulator setup's
+ * definition and layout, with the base folder resolved for the launch (e.g. {core}).
  */
+data class SaveStrategy(
+    val definition: EmulatorDefinition,
+    val layout: SaveLayout,
+    val baseDir: String,
+    val enabledOptional: Set<Int>
+)
+
 /** A save-set entry as the game menu lists it, tracked or not. */
 data class TrackableEntry(
     val entry: LiveEntry,
@@ -56,29 +60,36 @@ data class TrackableEntry(
     val custom: CustomEntry?
 )
 
+/**
+ * Moves save sets between the emulator's live location and a slot's stored copy, a folder
+ * `{saveDir}/{entryKey}/...` (where slots live is up to [com.saveslots.data.repository.SlotStore]).
+ *
+ * Slots are compared by a content hash rather than timestamps: copying resets mtimes and
+ * handheld storage reports them unreliably.
+ */
 class SaveSetManager {
 
-    /** The entries a load or save works on: those [tracking] (or the profile's defaults) switch on. */
+    /**
+     * The entries a load or save works on: those [tracking] (or the setup's defaults) switch on.
+     * Without a [strategy] (an emulator SaveSlots doesn't know) only the game's own picks.
+     */
     fun resolve(
-        profile: ProfileEntity, definition: EmulatorDefinition, rom: RomIdentity,
-        tracking: GameTracking = GameTracking()
-    ): List<LiveEntry> = trackable(profile, definition, rom, tracking).filter { it.tracked }.map { it.entry }
+        strategy: SaveStrategy?, rom: RomIdentity, tracking: GameTracking = GameTracking()
+    ): List<LiveEntry> = trackable(strategy, rom, tracking).filter { it.tracked }.map { it.entry }
 
-    /** Every entry the game could track: the definition's (on or off), then the user's own. */
-    fun trackable(
-        profile: ProfileEntity, definition: EmulatorDefinition, rom: RomIdentity, tracking: GameTracking
-    ): List<TrackableEntry> {
-        val layout = definition.layout(profile.layoutId)
-            ?: throw SaveResolveException("Save layout '${profile.layoutId}' no longer exists in ${definition.name}")
-        val base = File(rom.expand(profile.baseDir))
-        val own = layout.entries.mapIndexed { i, entry ->
-            val default = entry.optionalLabel == null || i in profile.enabledOptionalSet
-            TrackableEntry(
-                LiveEntry("$i", entry.isDir, File(base, rom.expand(entry.path)).normalize(), rom.romFile),
-                tracked = tracking.overrides[GameTracking.overrideKey(definition.id, i)] ?: default,
-                label = entry.optionalLabel, definitionIndex = i, custom = null
-            )
-        }
+    /** Every entry the game could track: the strategy's (on or off), then the user's own. */
+    fun trackable(strategy: SaveStrategy?, rom: RomIdentity, tracking: GameTracking): List<TrackableEntry> {
+        val own = strategy?.let { st ->
+            val base = File(rom.expand(st.baseDir))
+            st.layout.entries.mapIndexed { i, entry ->
+                val default = entry.optionalLabel == null || i in st.enabledOptional
+                TrackableEntry(
+                    LiveEntry("$i", entry.isDir, File(base, rom.expand(entry.path)).normalize(), rom.romFile),
+                    tracked = tracking.overrides[GameTracking.overrideKey(st.definition.id, i)] ?: default,
+                    label = entry.optionalLabel, definitionIndex = i, custom = null
+                )
+            }
+        }.orEmpty()
         return own + tracking.custom.map { c ->
             TrackableEntry(LiveEntry(c.key, c.isDir, File(c.path), rom.romFile), tracked = true, label = null,
                 definitionIndex = null, custom = c)

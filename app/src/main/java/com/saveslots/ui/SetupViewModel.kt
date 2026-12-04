@@ -42,16 +42,13 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _state.update { it.copy(launchDelayMs = prefs.launchDelayMs.first(), rootDir = prefs.rootDir.first()) }
         }
-        combine(c.launchRules.all(), c.profiles.all()) { rules, profiles ->
-            val byId = profiles.associateBy { it.id }
+        c.launchRules.all().map { rules ->
             rules.map { r ->
-                val p = byId[r.profileId]
                 val file = File(r.key)
                 LaunchRuleUi(
                     key = r.key,
                     label = if (file.isDirectory) "All games in ${r.key}" else "Only ${file.name}",
-                    detail = p?.let { "${it.sourceLabel} · ${it.system} · saves: ${it.baseDir.ifEmpty { "next to the game" }}" }
-                        ?: "Setup missing: the wizard runs again on the next launch"
+                    detail = "${r.appLabel} · ${r.platform}"
                 )
             }
         }.onEach { rules -> _state.update { it.copy(rules = rules) } }.launchIn(viewModelScope)
@@ -122,7 +119,7 @@ class SetupViewModel(app: Application) : AndroidViewModel(app) {
     /** Shows the setup wizard (MainActivity shows it while setup isn't done); it can be cancelled. */
     fun rerunWizard() = viewModelScope.launch { prefs.setSetupDone(false, rerun = true) }
 
-    /** Forget a launch-wizard setup; the next launch from there runs the wizard again. */
+    /** Forget a launch-wizard rule; the next launch from there runs the wizard again. */
     fun removeRule(key: String) = viewModelScope.launch { c.launchRules.remove(key) }
 
     /** Shows [text] in setup's message dialog (also for launcher pages, via SetupHost). */

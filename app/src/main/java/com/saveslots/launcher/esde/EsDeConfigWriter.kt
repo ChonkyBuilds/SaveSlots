@@ -1,7 +1,7 @@
 package com.saveslots.launcher.esde
 
 import android.content.ComponentName
-import com.saveslots.data.db.ProfileEntity
+import com.saveslots.data.db.LauncherProfileEntity
 import com.saveslots.launcher.LaunchContract
 import java.io.File
 
@@ -51,10 +51,10 @@ class EsDeConfigWriter {
             .map { it.groupValues[1] }.toSet()
     }.getOrDefault(emptySet())
 
-    fun write(esdeDir: File, catalog: EsDeCatalog, profiles: List<ProfileEntity>): Result {
+    fun write(esdeDir: File, catalog: EsDeCatalog, profiles: List<LauncherProfileEntity>): Result {
         val dir = File(esdeDir, "custom_systems").apply { mkdirs() }
         val backups = mutableListOf<File>()
-        val bySystem = profiles.groupBy { it.system }
+        val bySystem = profiles.groupBy { it.platform }
 
         // --- es_systems.xml
         val systemsFile = File(dir, "es_systems.xml")
@@ -101,7 +101,7 @@ class EsDeConfigWriter {
     }
 
     /** The command ES-DE runs: the emulator's own command, retargeted at SaveSlots. */
-    fun esdeCommand(p: ProfileEntity): String {
+    fun esdeCommand(p: LauncherProfileEntity): String {
         val pkg = ComponentName.unflattenFromString(p.targetComponent)?.packageName.orEmpty()
         return EsDeCommand.EMULATOR_TOKEN.replace(p.command, "%EMULATOR_SAVESLOTS%")
             // %ANDROIDPACKAGE% would otherwise resolve to SaveSlots' package (e.g. RetroArch core paths).
@@ -109,10 +109,10 @@ class EsDeConfigWriter {
             " %EXTRA_$EXTRA_PROFILE%=${p.id} %EXTRA_$EXTRA_ROM_PATH%=%ROM% %EXTRA_$EXTRA_LAUNCHER%=$LAUNCHER_ID"
     }
 
-    private fun commandXml(p: ProfileEntity) =
-        "$INDENT<command label=\"${escape(p.esdeLabel, attr = true)}\">${escape(esdeCommand(p))}</command>\n"
+    private fun commandXml(p: LauncherProfileEntity) =
+        "$INDENT<command label=\"${escape(p.label, attr = true)}\">${escape(esdeCommand(p))}</command>\n"
 
-    private fun managedBlock(sys: EsDeSystem, profiles: List<ProfileEntity>): String {
+    private fun managedBlock(sys: EsDeSystem, profiles: List<LauncherProfileEntity>): String {
         val lastCommand = sys.elements.indexOfLast { it.tag == "command" }
         val sb = StringBuilder("    <system>\n$INDENT$MARKER\n")
         sys.elements.forEachIndexed { i, e ->

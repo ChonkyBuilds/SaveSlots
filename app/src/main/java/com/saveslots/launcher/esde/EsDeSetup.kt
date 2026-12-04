@@ -30,8 +30,6 @@ import com.saveslots.launcher.SetupHost
 import com.saveslots.ui.Banner
 import com.saveslots.ui.FolderRow
 import com.saveslots.ui.Label
-import com.saveslots.ui.RadioRow
-import com.saveslots.ui.SaveFolderMenu
 import com.saveslots.ui.input.focusRing
 import com.saveslots.ui.theme.*
 
@@ -141,7 +139,6 @@ private fun EsDeSetupPage(
 ) {
     val s by vm.state.collectAsState()
     var showAddApp by remember { mutableStateOf(false) }
-    var folderMenuFor by remember { mutableStateOf<String?>(null) }   // profile id: save-folder menu open
     LaunchedEffect(s.message) { s.message?.let { host.showMessage(it); vm.clearMessage() } }
 
     // Compose's D-pad focus search prefers a focusable already on screen over laying out more list
@@ -177,7 +174,8 @@ private fun EsDeSetupPage(
                     }
                     Text(
                         "Tick the emulators you want to launch through SaveSlots. Each becomes a " +
-                            "\"saveslots_…\" alternative emulator in ES-DE.",
+                            "\"saveslots_…\" alternative emulator in ES-DE. Where each keeps its saves is " +
+                            "set in Setup → Emulators, for every launcher.",
                         style = MaterialTheme.typography.bodySmall, color = TextSecondary
                     )
                 }
@@ -191,7 +189,7 @@ private fun EsDeSetupPage(
                     )
                 }
                 items(system.options, key = { it.profileId }) { option ->
-                    OptionCard(option, vm, onChangeFolder = { folderMenuFor = option.profileId })
+                    OptionCard(option, vm)
                 }
             }
             item {
@@ -226,19 +224,10 @@ private fun EsDeSetupPage(
         AddAppDialog(s, onAdd = { system, pkg -> vm.addApp(system, pkg); showAddApp = false },
             onDismiss = { showAddApp = false })
     }
-    folderMenuFor?.let { id ->
-        val o = s.systems.flatMap { it.options }.firstOrNull { it.profileId == id } ?: return@let
-        SaveFolderMenu(
-            title = o.title, current = o.folder, locations = o.locations, canBrowse = o.canBrowse,
-            onPick = { vm.setLocation(id, it.layoutId, it.baseDir); folderMenuFor = null },
-            onBrowse = { folderMenuFor = null; host.pickFolder { dir -> vm.setBaseDir(id, dir) } },
-            onDismiss = { folderMenuFor = null }
-        )
-    }
 }
 
 @Composable
-private fun OptionCard(o: OptionUi, vm: EsDeSetupViewModel, onChangeFolder: () -> Unit) {
+private fun OptionCard(o: OptionUi, vm: EsDeSetupViewModel) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -246,60 +235,31 @@ private fun OptionCard(o: OptionUi, vm: EsDeSetupViewModel, onChangeFolder: () -
             .background(CardSurface, RoundedCornerShape(10.dp))
             .padding(10.dp)
     ) {
-        val canToggle = o.enabled || o.definitionName != null
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().focusRing().toggleable(
-                value = o.enabled, enabled = canToggle, role = Role.Checkbox,
+                value = o.enabled, role = Role.Checkbox,
                 onValueChange = { vm.setEnabled(o.profileId, it) }
             )
         ) {
             Checkbox(
                 checked = o.enabled,
                 onCheckedChange = null,   // the whole row toggles (one focus stop per row)
-                enabled = canToggle,
                 colors = CheckboxDefaults.colors(checkedColor = ActiveGreen)
             )
             Column(Modifier.weight(1f)) {
                 Text(o.title, color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
-                Text("${o.appLabel}  →  ES-DE: ${o.esdeLabel}", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                Text("${o.appLabel}  →  ES-DE: ${o.label}", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                 o.note?.let { Text(it, color = AccentGold, style = MaterialTheme.typography.bodySmall) }
                 if (o.enabled) {
                     // For launching through another launcher by hand (docs/LAUNCHERS.md).
                     Text("Profile ID for other launchers: ${o.profileId}", color = TextSecondary,
                         style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 }
-                if (o.definitionName == null) {
-                    Text("No save definition for this emulator yet", color = TextSecondary,
-                        style = MaterialTheme.typography.bodySmall)
-                }
+                Text(o.saves, color = if (o.savesAttention) AccentGold else TextSecondary,
+                    style = MaterialTheme.typography.bodySmall)
+                o.detected?.let { Text(it, color = AccentCyan, style = MaterialTheme.typography.bodySmall) }
             }
-        }
-        if (!o.enabled) return@Column
-
-        if (o.definitionChoices.size > 1) {
-            Label("Save format like")
-            o.definitionChoices.forEach { (id, name) ->
-                RadioRow(name, selected = name == o.definitionName) { vm.setDefinition(o.profileId, id) }
-            }
-        }
-        o.folder?.let { FolderRow("Save folder", it, onChangeFolder) }
-        o.optionals.forEach { opt ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().focusRing().toggleable(
-                    value = opt.enabled, role = Role.Checkbox,
-                    onValueChange = { vm.setOptional(o.profileId, opt.index, it) }
-                )
-            ) {
-                Checkbox(checked = opt.enabled, onCheckedChange = null)
-                Text("Include ${opt.label.lowercase()}", color = TextPrimary)
-            }
-        }
-        o.detected?.let { Text(it, color = AccentCyan, style = MaterialTheme.typography.bodySmall) }
-        if (o.adopted) {
-            Text("Re-enabled from ES-DE's configuration; the save folder is SaveSlots' guess, check it.",
-                color = AccentGold, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

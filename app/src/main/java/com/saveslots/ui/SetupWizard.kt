@@ -201,7 +201,7 @@ private fun FolderStep(s: SetupWizardState, onChange: () -> Unit, onContinue: ()
         if (config != null) {
             Text(
                 "Found SaveSlots' setup from ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(config.savedAt))}" +
-                    " (${config.profiles} emulator setup${if (config.profiles == 1) "" else "s"}). It fills in the next steps.",
+                    " (${config.emulatorSetups} emulator setup${if (config.emulatorSetups == 1) "" else "s"}). It fills in the next steps.",
                 color = ActiveGreen, style = MaterialTheme.typography.bodySmall
             )
         } else {

@@ -33,15 +33,20 @@ data class GameTrackingEntity(
 )
 
 /**
- * Which profile plays games launched without one (a launcher SaveSlots has no integration for):
- * [key] is a ROM folder (every game in it) or a single ROM file (that game only, wins over its
- * folder). Made by the setup wizard; device-local.
+ * Which emulator plays games launched without a profile (a launcher SaveSlots has no integration
+ * for): [key] is a ROM folder (every game in it) or a single ROM file (that game only, wins over
+ * its folder). Made by the launch wizard; device-local. Where the saves are is the platform's
+ * emulator setup for the app ([EmulatorSetupEntity]).
  */
 @Entity(tableName = "launch_rules")
 data class LaunchRuleEntity(
     @PrimaryKey val key: String,
-    val profileId: String
-)
+    val platform: String,
+    val targetComponent: String,     // the emulator activity the launch is relayed to
+    val appLabel: String
+) {
+    val packageName get() = targetComponent.substringBefore('/')
+}
 
 @Entity(tableName = "save_slots", indices = [Index("gameKey")])
 data class SaveSlotEntity(
@@ -54,27 +59,45 @@ data class SaveSlotEntity(
 )
 
 /**
- * One emulator enabled for one system, with where it keeps saves. [launcherId] is the launcher
- * integration that made it (and writes it into its launcher's config, e.g. ES-DE's `saveslots_*`
- * commands), or "" for one made by the launch wizard. [id] ("nds/drastic") comes back in a
- * launch's SS_PROFILE extra; integrations other than ES-DE prefix theirs ("<launcherId>:…").
+ * How one emulator app keeps saves on one platform: SaveSlots' own setup, shared by every
+ * launcher (Setup → Emulators). [definitionId] names the save definition, "" when SaveSlots
+ * doesn't know the app: then each game's files are picked in its game menu. [savesLike] is the
+ * package whose definition entry applies (the app's own, or for a fork the app it's a build of).
+ * [confirmed]: the user has checked it; a setup made from SaveSlots' guess isn't.
  */
-@Entity(tableName = "profiles")
-data class ProfileEntity(
-    @PrimaryKey val id: String,
-    val system: String,
-    val esdeLabel: String,           // label shown in ES-DE, e.g. "saveslots_drastic"
-    val sourceLabel: String,         // what it was derived from, e.g. "DraStic (Standalone)"
-    val command: String,             // ES-DE launch command for the real emulator, unmodified
-    val targetComponent: String,     // flattened ComponentName of the real emulator activity
-    val matchKind: String,           // MatchKind name: how the launch command was found
+@Entity(tableName = "emulator_setups", primaryKeys = ["platform", "packageName"])
+data class EmulatorSetupEntity(
+    val platform: String,
+    val packageName: String,
+    val savesLike: String,
     val definitionId: String,
     val layoutId: String,
-    val baseDir: String,
+    val baseDir: String,              // may keep {core}, resolved per launch
     val enabledOptional: String = "", // comma-separated indices of enabled optional entries
-    @ColumnInfo(defaultValue = "")
-    val launcherId: String = ""
+    val confirmed: Boolean = false
 ) {
+    val hasDefinition get() = definitionId.isNotEmpty()
     val enabledOptionalSet: Set<Int>
         get() = enabledOptional.split(',').mapNotNull { it.toIntOrNull() }.toSet()
+}
+
+/**
+ * A launch option a launcher integration writes into its launcher (ES-DE: a `saveslots_*`
+ * alternative emulator): one emulator app for one platform. [id] ("nds/drastic") comes back in a
+ * launch's SS_PROFILE extra; integrations other than ES-DE prefix theirs ("<launcherId>:…").
+ * Where its saves are is the platform's emulator setup for the app, not part of the profile.
+ */
+@Entity(tableName = "launcher_profiles")
+data class LauncherProfileEntity(
+    @PrimaryKey val id: String,
+    val launcherId: String,
+    val platform: String,
+    val label: String,               // its name in the launcher, e.g. "saveslots_drastic"
+    val sourceLabel: String,         // what it was derived from, e.g. "DraStic (Standalone)"
+    val command: String,             // the launcher's command for the real emulator, unmodified
+    val targetComponent: String,     // flattened ComponentName of the real emulator activity
+    val matchKind: String,           // MatchKind name: how the emulator was found
+    val savesLike: String            // see EmulatorSetupEntity.savesLike
+) {
+    val packageName get() = targetComponent.substringBefore('/')
 }

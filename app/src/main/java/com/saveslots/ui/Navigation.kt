@@ -19,12 +19,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.saveslots.SaveSlotsApp
 import com.saveslots.data.model.LaunchRequest
+import com.saveslots.launcher.LaunchTarget
+import com.saveslots.launcher.LaunchTargets
 
 private const val ROUTE_LAUNCH = "launch"
 private const val ROUTE_SETUP = "setup"
 
 /**
- * [request] != null: a game launch → its profile (named by the launcher, or a launch rule, or
+ * [request] != null: a game launch → what it plays (the launcher's profile, or a launch rule, or
  * made now by the launch wizard) → slot picker (setup reachable from the game menu).
  * [request] == null: opened from the app icon → setup.
  */
@@ -39,15 +41,18 @@ fun SaveSlotsNavHost(
     NavHost(navController = navController, startDestination = if (request != null) ROUTE_LAUNCH else ROUTE_SETUP) {
         if (request != null) composable(ROUTE_LAUNCH) {
             val app = context.applicationContext as SaveSlotsApp
-            var profileId by remember { mutableStateOf(request.profileId) }
-            var resolving by remember { mutableStateOf(request.profileId == null) }
+            var target by remember { mutableStateOf<LaunchTarget?>(null) }
+            var problem by remember { mutableStateOf<String?>(null) }
+            var resolving by remember { mutableStateOf(true) }
             var wizardRun by remember { mutableIntStateOf(0) }   // > 0 while the wizard is open
             LaunchedEffect(Unit) {
-                if (profileId == null) {
-                    profileId = app.launchRules.profileFor(request.romPath)
-                    if (profileId == null) wizardRun = 1
-                    resolving = false
+                when (val r = app.launchTargets.resolve(request)) {
+                    is LaunchTargets.Result.Found -> target = r.target
+                    is LaunchTargets.Result.UnknownProfile -> problem = "Unknown emulator '${r.id}'. Open " +
+                        "SaveSlots from the app drawer and write the launcher's configuration again."
+                    LaunchTargets.Result.Ask -> wizardRun = 1
                 }
+                resolving = false
             }
             when {
                 resolving -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -56,17 +61,17 @@ fun SaveSlotsNavHost(
                     LaunchedEffect(wizardVm) { wizardVm.start(request, wholeFolder = true) }
                     LaunchWizardScreen(
                         wizardVm,
-                        onDone = { profileId = it; wizardRun = 0 },
+                        onDone = { target = it; wizardRun = 0 },
                         // Nothing set up yet: back to the launcher. Re-running: back to the slots.
-                        onCancel = { if (profileId == null) onFinish() else wizardRun = 0 }
+                        onCancel = { if (target == null) onFinish() else wizardRun = 0 }
                     )
                 }
-                else -> profileId?.let { id ->
+                else -> if (target != null || problem != null) {
                     SlotsRoute(
-                        request.copy(profileId = id), onFinish,
+                        request, target, problem, onFinish,
                         onNavigateSettings = { navController.navigate(ROUTE_SETUP) },
                         // Only for launches without a profile: the setup is ours to change.
-                        onChangeSetup = if (request.profileId == null) ({ wizardRun++ }) else null
+                        onChangeSetup = if (target?.fromRule == true) ({ wizardRun++ }) else null
                     )
                 }
             }
@@ -80,18 +85,23 @@ fun SaveSlotsNavHost(
     }
 }
 
-/** The slot picker for [request], whose profile is known; relays the launch once a slot is loaded. */
+/**
+ * The slot picker for [request] playing [target]; relays the launch once a slot is loaded.
+ * [problem] instead of a target: the launch can't be played, the picker shows why.
+ */
 @Composable
 private fun SlotsRoute(
     request: LaunchRequest,
+    target: LaunchTarget?,
+    problem: String?,
     onFinish: () -> Unit,
     onNavigateSettings: () -> Unit,
     onChangeSetup: (() -> Unit)?
 ) {
     val context = LocalContext.current
-    // One view model per profile: changing the setup starts the picker afresh.
-    val slotsVm: SaveSlotViewModel = viewModel(key = "slots-${request.profileId}")
-    LaunchedEffect(request) { slotsVm.init(request) }
+    // One view model per target: changing the setup starts the picker afresh.
+    val slotsVm: SaveSlotViewModel = viewModel(key = "slots-${target?.platform}-${target?.targetComponent}")
+    LaunchedEffect(request, target) { slotsVm.init(request, target, problem) }
 
     // Relay the launch to the real emulator then close this Activity.
     // On failure stay open so the error is visible.

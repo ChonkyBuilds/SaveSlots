@@ -19,19 +19,20 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.saveslots.launcher.LaunchTarget
 import com.saveslots.ui.input.PadHints
 import com.saveslots.ui.input.focusRing
 import com.saveslots.ui.theme.*
 import com.saveslots.util.treeUriToPath
 
 /**
- * The launch wizard (see [LaunchWizardViewModel]): emulator app → system → save location → which
- * games it applies to. Controller: plain Compose focus (▲▼ move, A selects, B goes back a step).
+ * The launch wizard (see [LaunchWizardViewModel]): emulator app → system → save location (only
+ * while the app's setup for the system isn't confirmed) → which games it applies to. Controller: plain Compose focus (▲▼ move, A selects, B goes back a step).
  */
 @Composable
-fun LaunchWizardScreen(vm: LaunchWizardViewModel, onDone: (profileId: String) -> Unit, onCancel: () -> Unit) {
+fun LaunchWizardScreen(vm: LaunchWizardViewModel, onDone: (LaunchTarget) -> Unit, onCancel: () -> Unit) {
     val s by vm.state.collectAsState()
-    LaunchedEffect(s.doneProfileId) { s.doneProfileId?.let(onDone) }
+    LaunchedEffect(s.done) { s.done?.let(onDone) }
     BackHandler { if (!vm.back()) onCancel() }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -47,8 +48,7 @@ fun LaunchWizardScreen(vm: LaunchWizardViewModel, onDone: (profileId: String) ->
     ) {
         Text("Set up ${s.romName.ifEmpty { "this game" }}", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
         Text(
-            "This launcher didn't say which emulator to use, so tell SaveSlots once. " +
-                "Step ${s.step.ordinal + 1} of ${WizardStep.entries.size}.",
+            "This launcher didn't say which emulator to use, so tell SaveSlots once.",
             style = MaterialTheme.typography.bodySmall, color = TextSecondary
         )
         Spacer(Modifier.height(12.dp))
@@ -103,15 +103,21 @@ private fun LazyListScope.savesStep(s: WizardUiState, vm: LaunchWizardViewModel,
         heading("Where does ${s.app?.label} keep its saves?")
         item {
             Text(
-                "Pick the folder the emulator saves in. SaveSlots will keep the files named after each " +
-                    "game (e.g. ${s.romName}.*) in your slots. You can add other files per game later " +
-                    "in the game menu (Start).",
+                "SaveSlots doesn't know this app. Pick the folder it saves in: SaveSlots will keep the " +
+                    "files named after each game (e.g. ${s.romName}.*) in your slots. Or pick each " +
+                    "game's save files yourself, in its game menu (Start).",
                 style = MaterialTheme.typography.bodySmall, color = TextSecondary
             )
         }
         item {
-            WizardRow(title = "Choose the save folder…", subtitle = s.location?.baseDir ?: "Not chosen yet",
+            WizardRow(title = (if (s.location != null) "● " else "○ ") + "Choose the save folder…",
+                subtitle = s.location?.baseDir ?: "Not chosen yet",
                 highlight = s.location != null, focus = first, onClick = browse)
+        }
+        item {
+            WizardRow(title = (if (s.perGame) "● " else "○ ") + "I'll pick each game's save files",
+                subtitle = "In the game menu (Start), once the game has saved",
+                highlight = s.perGame, onClick = vm::choosePerGame)
         }
     } else {
         heading("Where does ${s.app?.label} keep its saves?")
@@ -128,7 +134,7 @@ private fun LazyListScope.savesStep(s: WizardUiState, vm: LaunchWizardViewModel,
                 subtitle = if (custom) s.location?.baseDir else null, highlight = custom, onClick = browse)
         }
     }
-    item { WizardButton("Continue", enabled = s.location != null, onClick = vm::toScope) }
+    item { WizardButton("Continue", enabled = s.location != null || s.perGame, onClick = vm::toScope) }
 }
 
 private fun LazyListScope.scopeStep(s: WizardUiState, vm: LaunchWizardViewModel, first: FocusRequester) {
@@ -143,8 +149,8 @@ private fun LazyListScope.scopeStep(s: WizardUiState, vm: LaunchWizardViewModel,
     }
     item {
         Text(
-            "${s.app?.label} · ${s.system} · saves in ${s.location?.baseDir?.ifEmpty { "the game's folder" }}\n" +
-                "You can change this later from the game menu (Start) or SaveSlots settings.",
+            "${s.app?.label} · ${s.system} · ${s.savesSummary}\n" +
+                "Change the emulator later from the game menu (Start); where it keeps saves in Setup → Emulators.",
             style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.padding(vertical = 6.dp)
         )
     }

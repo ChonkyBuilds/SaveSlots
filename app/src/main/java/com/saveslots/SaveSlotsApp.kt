@@ -6,12 +6,14 @@ import androidx.room.Room
 import com.saveslots.data.db.AppDatabase
 import com.saveslots.data.preferences.AppPreferences
 import com.saveslots.data.repository.ConfigStore
+import com.saveslots.data.repository.EmulatorSetups
 import com.saveslots.data.repository.SlotStore
 import com.saveslots.domain.EmulatorDefinitionLoader
 import com.saveslots.domain.EmulatorDetector
 import com.saveslots.domain.EmulatorLauncher
 import com.saveslots.domain.SaveLocationGuesser
 import com.saveslots.launcher.LaunchRules
+import com.saveslots.launcher.LaunchTargets
 import com.saveslots.launcher.LauncherIntegration
 import com.saveslots.launcher.Launchers
 import com.saveslots.launcher.esde.EsDeCatalog
@@ -35,20 +37,20 @@ class SaveSlotsApp : Application() {
 
     val database by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "saveslots.db")
-            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5,
-                AppDatabase.MIGRATION_5_6)
-            .fallbackToDestructiveMigration()   // pre-release: schema changes wipe the DB
+            .fallbackToDestructiveMigration()   // pre-release: schema changes rebuild the DB
             .build()
     }
 
     val prefs by lazy { AppPreferences(this) }
     val slotStore by lazy { SlotStore(database.saveSlotDao(), prefs) }
-    val profiles by lazy { database.profileDao() }
+    val launcherProfiles by lazy { database.launcherProfileDao() }
     val config by lazy { ConfigStore(database, prefs) }
     val definitions by lazy { EmulatorDefinitionLoader(this) { File(rootDir, "emulators") } }
     val detector by lazy { EmulatorDetector(this, definitions) }
     val saveSets by lazy { SaveSetManager() }
     val locationGuesser by lazy { SaveLocationGuesser(saveSets) }
+    /** How each emulator app keeps each platform's saves (Setup → Emulators), for every launcher. */
+    val emulatorSetups by lazy { EmulatorSetups(database.emulatorSetupDao(), definitions, locationGuesser) }
     val saveInfo by lazy { SaveInfoService() }
     val emulatorLauncher by lazy { EmulatorLauncher() }
 
@@ -61,8 +63,11 @@ class SaveSlotsApp : Application() {
     /** Every launcher integration, asked in order (docs/LAUNCHERS.md). Add new ones here. */
     val launchers by lazy { Launchers(listOf<LauncherIntegration>(esde)) }
 
-    /** Which profile plays launches that name none (other launchers; set by the launch wizard). */
-    val launchRules by lazy { LaunchRules(database.launchRuleDao(), profiles) }
+    /** What launches that name no profile play (other launchers; set by the launch wizard). */
+    val launchRules by lazy { LaunchRules(database.launchRuleDao()) }
+
+    /** A launch → the app and platform it plays. */
+    val launchTargets by lazy { LaunchTargets(launcherProfiles, launchRules) }
 
     /**
      * True while the setup is being replaced (switching to another SaveSlots folder and restoring
@@ -75,12 +80,12 @@ class SaveSlotsApp : Application() {
         private set
 
     /**
-     * Whether setup is done (false: the setup wizard shows); null until known. An install from
-     * before the wizard existed counts as done if it has any setup.
+     * Whether setup is done (false: the setup wizard shows); null until known. A setup made by a
+     * SaveSlots whose setup worked differently ([AppPreferences.SETUP_VERSION]) counts as not done.
      */
     val setupDone: StateFlow<Boolean?> by lazy {
         flow {
-            prefs.markSetupDoneIfConfigured(hasProfiles = profiles.allNow().isNotEmpty())
+            prefs.checkSetupVersion()
             emitAll(prefs.setupDone)
         }.stateIn(appScope, SharingStarted.Eagerly, null)
     }
@@ -102,8 +107,8 @@ class SaveSlotsApp : Application() {
     }
 
     /**
-     * Once setup is done, every change to the setup (profiles, launch rules, per-game tracking,
-     * settings) is written to the config file, a second after the last one. Not before: a fresh
+     * Once setup is done, every change to the setup (emulator setups, launcher profiles, launch
+     * rules, per-game tracking, settings) is written to the config file, a second after the last one. Not before: a fresh
      * install's empty database must not overwrite the config the wizard is about to restore.
      */
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -111,9 +116,10 @@ class SaveSlotsApp : Application() {
         setupDone.flatMapLatest { done ->
             if (done != true) emptyFlow()
             else combine(
-                profiles.all(), database.launchRuleDao().all(), database.saveSlotDao().allTracking(),
-                prefs.portable, prefs.rootDir
-            ) { _, _, _, _, root -> root }
+                emulatorSetups.all(), launcherProfiles.all(), database.launchRuleDao().all(),
+                database.saveSlotDao().allTracking(), prefs.portable
+            ) { _, _, _, _, _ -> }
+                .combine(prefs.rootDir) { _, root -> root }
                 // Paused → null, which replaces a save still pending (debounce keeps only the last).
                 .combine(configPaused) { root, paused -> root.takeUnless { paused } }
                 // Inside flatMapLatest, so a save still pending is dropped when the wizard starts.

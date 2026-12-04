@@ -1,6 +1,6 @@
 package com.saveslots.launcher.esde
 
-import com.saveslots.data.db.ProfileEntity
+import com.saveslots.data.db.LauncherProfileEntity
 import com.saveslots.data.model.GameInfo
 import com.saveslots.launcher.LauncherConfig
 import com.saveslots.launcher.LauncherIntegration
@@ -32,7 +32,7 @@ class EsDeIntegration(
     override val config = object : LauncherConfig {
         override suspend fun isWritten() = withContext(Dispatchers.IO) { configWriter.isWritten(esdeDir()) }
 
-        override suspend fun write(profiles: List<ProfileEntity>): String {
+        override suspend fun write(profiles: List<LauncherProfileEntity>): String {
             val mine = profiles.filter { it.launcherId == id }
             val result = withContext(Dispatchers.IO) { configWriter.write(esdeDir(), catalog(), mine) }
             return buildString {
@@ -46,6 +46,35 @@ class EsDeIntegration(
 
     override val setup = EsDeSetup()
 
+    /** ROMs per ES-DE system, scanned from the ROMs folder; kept until the folder changes ([rescan]). */
+    @Volatile private var scanned: Pair<String, Map<String, List<File>>>? = null
+
+    /** ES-DE's systems with games in the ROMs folder, and their ROMs. Empty if ES-DE can't be read. */
+    suspend fun romsBySystem(): Map<String, List<File>> {
+        val romDir = romDir().path
+        scanned?.takeIf { it.first == romDir }?.let { return it.second }
+        val result = withContext(Dispatchers.IO) {
+            val cat = runCatching { catalog() }.getOrNull() ?: return@withContext emptyMap()
+            cat.systems.associate { it.name to romsOf(File(it.path.replace("%ROMPATH%", romDir)), it.extensions) }
+                .filterValues { it.isNotEmpty() }
+        }
+        scanned = romDir to result
+        return result
+    }
+
+    /** Forget the last scan (the ROMs may have changed). */
+    fun rescan() { scanned = null }
+
+    override suspend fun platforms(): Set<String> = romsBySystem().keys
+
+    override suspend fun roms(platform: String): List<File> = romsBySystem()[platform].orEmpty()
+
+    private fun romsOf(dir: File, extensions: Set<String>): List<File> =
+        if (!dir.isDirectory) emptyList()
+        else dir.walkTopDown().maxDepth(3)
+            .filter { it.isFile && ".${it.extension.lowercase()}" in extensions }
+            .sortedBy { it.name.lowercase() }.toList()
+
     /** Whether the written config is in the current form (has the launcher id); rewrite if not. */
     suspend fun configIsCurrent() = withContext(Dispatchers.IO) { configWriter.isCurrent(esdeDir()) }
 
@@ -55,7 +84,7 @@ class EsDeIntegration(
     suspend fun esdeDir() = File(settings.get(KEY_DIR, DEFAULT_DIR))
     suspend fun romDir() = File(settings.get(KEY_ROM_DIR, DEFAULT_ROM_DIR))
     suspend fun setEsdeDir(path: String) = settings.set(KEY_DIR, path)
-    suspend fun setRomDir(path: String) = settings.set(KEY_ROM_DIR, path)
+    suspend fun setRomDir(path: String) { settings.set(KEY_ROM_DIR, path); rescan() }
 
     companion object {
         private const val KEY_DIR = "dir"

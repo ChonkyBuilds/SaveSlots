@@ -1,52 +1,52 @@
 package com.saveslots.domain
 
 import android.util.Log
-import com.saveslots.data.db.ProfileEntity
 import com.saveslots.data.model.EmulatorDefinition
 import com.saveslots.data.model.EmulatorDefinition.Companion.CORE_VAR
 import com.saveslots.data.model.SaveLayout
 import java.io.File
 
-/** Where a profile looks for saves: one of its definition's layouts, with the base folder resolved. */
+/** Where an emulator setup looks for saves: one of its definition's layouts, with the base folder. */
 data class SaveLocation(val layoutId: String, val baseDir: String)
 
 /** The location SaveSlots believes the emulator uses, and why. */
 data class LocationGuess(val location: SaveLocation, val reason: String)
 
 /**
- * Works out where an emulator keeps its saves: each layout's default folder, and a best guess
- * used as a new profile's default (and marked in setup's "Change" menu). Does file IO.
+ * Works out where an emulator app keeps a platform's saves: each layout's default folder, and a
+ * best guess used for a new emulator setup (and marked in the "Change" menu). Knows nothing about
+ * launchers: it goes by the app's package. Does file IO.
  *
  * The guess, most reliable first:
- * 1. The emulator's own settings, when ES-DE's command names a RetroArch config file
- *    (`%EXTRA_CONFIGFILE%`) that can be read: its save folder and sort-by-core switch.
- * 2. The location where most of the system's ROMs already have a save.
+ * 1. The emulator's own settings (RetroArch: the retroarch.cfg in its app folder, if readable):
+ *    its save folder and sort-by-core switch.
+ * 2. The location where most of the platform's ROMs already have a save.
  * 3. The definition's first layout.
+ *
+ * Base folders keep `{core}`: which core a game uses is only known when it's launched
+ * ([resolveCore]).
  */
 class SaveLocationGuesser(private val saveSets: SaveSetManager) {
 
-    /** Each layout's default location for [p] (its command and target app). */
-    fun defaults(def: EmulatorDefinition, p: ProfileEntity): List<SaveLocation> =
-        def.layouts.map { layout ->
-            // The app's own default folder (e.g. Citra vs Azahar) replaces the first single-folder one.
-            SaveLocation(layout.id, resolveCore(def, def.defaultBase(layout, p.targetComponent.substringBefore('/')), p.command))
-        }
+    /** Each layout's default location for the app [savesLike] (see EmulatorSetupEntity.savesLike). */
+    fun defaults(def: EmulatorDefinition, savesLike: String): List<SaveLocation> =
+        def.layouts.map { layout -> SaveLocation(layout.id, def.defaultBase(layout, savesLike)) }
 
-    fun guess(def: EmulatorDefinition, p: ProfileEntity, roms: List<File>): LocationGuess {
-        val defaults = defaults(def, p)
-        fromRetroArchSettings(def, p)?.let { return it }
-        mostExistingSaves(def, p, roms, defaults)?.let { return it }
+    fun guess(def: EmulatorDefinition, packageName: String, savesLike: String, system: String, roms: List<File>): LocationGuess {
+        val defaults = defaults(def, savesLike)
+        fromRetroArchSettings(def, packageName)?.let { return it }
+        mostExistingSaves(def, system, roms, defaults)?.let { return it }
         return LocationGuess(defaults.first(), "default")
     }
 
     /**
-     * `{core}` becomes the folder RetroArch sorts the core's saves into. RetroArch names it after
+     * `{core}` becomes the folder RetroArch sorts [core]'s saves into. RetroArch names it after
      * the name the core reports, which the definition's table may not match exactly, so an
-     * existing folder with a matching name wins. No core in the command: the level is dropped.
+     * existing folder with a matching name wins. No core known: the level is dropped.
      */
-    fun resolveCore(def: EmulatorDefinition, base: String, command: String): String {
+    fun resolveCore(def: EmulatorDefinition, base: String, core: String?): String {
         if (CORE_VAR !in base) return base
-        val core = EmulatorDefinition.coreId(command) ?: return base.replace("/$CORE_VAR", "").replace(CORE_VAR, "")
+        if (core == null) return base.replace("/$CORE_VAR", "").replace(CORE_VAR, "")
         val name = def.cores[core] ?: core
         fun norm(s: String) = s.lowercase().filter(Char::isLetterOrDigit)
         val existing = File(base.substringBefore(CORE_VAR)).listFiles()
@@ -55,15 +55,14 @@ class SaveLocationGuesser(private val saveSets: SaveSetManager) {
     }
 
     /**
-     * RetroArch keeps its settings in the retroarch.cfg that ES-DE's command passes. Returns null
-     * when it can't be read (Android may hide other apps' Android/data folders) or describes a
-     * setup no layout matches (saves next to the ROM, or sorted by content folder).
+     * RetroArch keeps its settings in retroarch.cfg in its app folder (where ES-DE's commands
+     * point it too). Returns null when that can't be read (Android may hide other apps'
+     * Android/data folders) or describes a setup no layout matches (saves next to the ROM is
+     * fine; sorted by content folder isn't).
      */
-    private fun fromRetroArchSettings(def: EmulatorDefinition, p: ProfileEntity): LocationGuess? {
-        val path = CONFIG_FILE.find(p.command)?.groupValues?.get(1)
-            ?.replace("%EXTERNALDATA%", "/storage/emulated/0")
-            ?.replace("%ANDROIDPACKAGE%", p.targetComponent.substringBefore('/'))
-            ?: return null
+    private fun fromRetroArchSettings(def: EmulatorDefinition, packageName: String): LocationGuess? {
+        if (def.cores.isEmpty()) return null   // not RetroArch
+        val path = "/storage/emulated/0/Android/data/$packageName/files/retroarch.cfg"
         val settings = runCatching { File(path).readLines() }
             .onFailure { Log.e(TAG, "Can't read $path: $it") }.getOrNull()
             ?.mapNotNull { SETTING.matchEntire(it)?.destructured?.let { (k, v) -> k to v } }?.toMap()
@@ -81,20 +80,27 @@ class SaveLocationGuesser(private val saveSets: SaveSetManager) {
             ?: return null
         val sorted = on("sort_savefiles_enable", true)
         val layout = def.layouts.firstOrNull { !it.isPerRom && (CORE_VAR in it.base) == sorted } ?: return null
-        val base = if (sorted) resolveCore(def, "$dir/$CORE_VAR", p.command) else dir
-        return LocationGuess(SaveLocation(layout.id, base), reason)
+        return LocationGuess(SaveLocation(layout.id, if (sorted) "$dir/$CORE_VAR" else dir), reason)
     }
 
     private fun mostExistingSaves(
-        def: EmulatorDefinition, p: ProfileEntity, roms: List<File>, choices: List<SaveLocation>
+        def: EmulatorDefinition, system: String, roms: List<File>, choices: List<SaveLocation>
     ): LocationGuess? {
         var best: Pair<SaveLocation, Int>? = null
         for (loc in choices) {
-            val probe = p.copy(layoutId = loc.layoutId, baseDir = loc.baseDir, enabledOptional = "")
+            val layout = def.layout(loc.layoutId) ?: continue
+            // A per-core folder counts a save in any core's folder.
+            val bases = if (CORE_VAR in loc.baseDir)
+                File(loc.baseDir.substringBefore(CORE_VAR)).listFiles { f -> f.isDirectory }.orEmpty()
+                    .map { loc.baseDir.replace(CORE_VAR, it.name) }
+            else listOf(loc.baseDir)
             val found = roms.count { rom ->
-                runCatching {
-                    saveSets.resolve(probe, def, RomIdentity(rom, p.system)).any { it.liveFiles().isNotEmpty() }
-                }.getOrDefault(false)
+                val id = RomIdentity(rom, system)
+                bases.any { base ->
+                    runCatching {
+                        saveSets.resolve(SaveStrategy(def, layout, base, emptySet()), id).any { it.liveFiles().isNotEmpty() }
+                    }.getOrDefault(false)
+                }
             }
             if (found > (best?.second ?: 0)) best = loc to found
         }
@@ -103,7 +109,6 @@ class SaveLocationGuesser(private val saveSets: SaveSetManager) {
 
     companion object {
         private const val TAG = "SaveSlots"
-        private val CONFIG_FILE = Regex("""%EXTRA_CONFIGFILE%=(\S+)""")
         private val SETTING = Regex("""\s*(\w+)\s*=\s*"(.*)"\s*""")
     }
 }

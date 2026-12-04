@@ -10,10 +10,8 @@ import coil.request.ImageRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.saveslots.SaveSlotsApp
-import com.saveslots.data.db.ProfileEntity
 import com.saveslots.data.db.SaveSlotEntity
 import com.saveslots.data.model.CustomEntry
-import com.saveslots.data.model.EmulatorDefinition
 import com.saveslots.data.model.GameInfo
 import com.saveslots.data.model.GameTracking
 import com.saveslots.data.model.LaunchRequest
@@ -22,6 +20,9 @@ import com.saveslots.data.model.SortKey
 import com.saveslots.domain.CaptureMismatchException
 import com.saveslots.domain.LiveEntry
 import com.saveslots.domain.RomIdentity
+import com.saveslots.domain.SaveStrategy
+import com.saveslots.launcher.LaunchTarget
+import com.saveslots.launcher.LaunchTargets
 import com.saveslots.domain.saveinfo.GameId
 import com.saveslots.domain.saveinfo.InfoField
 import com.saveslots.domain.saveinfo.SaveInfo
@@ -101,28 +102,39 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     private val fmt = SimpleDateFormat("MMM dd, yyyy  HH:mm", Locale.getDefault())
 
     // Set once by init(); a ViewModel outlives recompositions, so init runs only once.
-    private var profile: ProfileEntity? = null
-    private var definition: EmulatorDefinition? = null
+    private var target: LaunchTarget? = null
+    /** Where the app keeps this platform's saves; null: SaveSlots doesn't know (the game's picks only). */
+    private var strategy: SaveStrategy? = null
     private var rom: RomIdentity? = null
 
     /** Serializes slot file work: the backup on open must not overlap a load, a delete, or setup moving the folder. */
     private val syncLock = repo.lock
 
-    fun init(request: LaunchRequest) {
-        if (rom != null) return
+    /** [t] is what the launch plays (resolved before); null with [problem]: show why it can't. */
+    fun init(request: LaunchRequest, t: LaunchTarget?, problem: String?) {
+        if (rom != null || initStarted) return
+        initStarted = true
         viewModelScope.launch {
-            val p = request.profileId?.let { container.profiles.get(it) }   // resolved before init
-            val def = p?.let { container.definitions.get(it.definitionId) }
-            if (p == null || def == null) {
-                _state.update {
-                    it.copy(isLoading = false, error = "Unknown emulator '${request.profileId}'. " +
-                        "Open SaveSlots from the app drawer and write the ES-DE configuration again.")
-                }
+            if (t == null) {
+                _state.update { it.copy(isLoading = false, error = problem ?: "Nothing to launch.") }
                 return@launch
             }
-            val r = RomIdentity(File(request.romPath), p.system)
-            profile = p; definition = def; rom = r
-            game = withContext(Dispatchers.IO) { container.saveInfo.identify(r.romFile, p.system) { r.titleId } }
+            val r = RomIdentity(File(request.romPath), t.platform)
+            // The app's setup for this platform (made from SaveSlots' guess the first time).
+            val st = runCatching {
+                withContext(Dispatchers.IO) {
+                    val roms = r.romFile.parentFile?.listFiles { f -> f.isFile && f.extension.equals(r.romFile.extension, true) }
+                        ?.take(50).orEmpty()
+                    val setup = container.emulatorSetups.ensure(t.platform, t.packageName, t.savesLike, roms)
+                    container.emulatorSetups.strategy(setup, LaunchTargets.coreOf(request))
+                }
+            }.getOrElse { e ->
+                Log.e(TAG, "Emulator setup failed", e)
+                _state.update { it.copy(isLoading = false, error = e.message ?: e.toString()) }
+                return@launch
+            }
+            target = t; strategy = st; rom = r
+            game = withContext(Dispatchers.IO) { container.saveInfo.identify(r.romFile, t.platform) { r.titleId } }
             hiddenInfo = repo.tracking(r.gameKey).hiddenInfo
                 .mapNotNull { n -> InfoField.entries.firstOrNull { it.name == n } }.toSet()
             _state.update { it.copy(infoFields = infoFieldsUi(), loadProgress = 0.15f, loadStep = "Checking save slots") }
@@ -132,7 +144,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             // the game's name and cover art from the launcher that called (ES-DE's gamelist /
             // media, …; else the ROM's file name), the cover decoded ready to draw…
             val meta = async {
-                val info = container.launchers.metadata(r.romFile, p.system, request.launcherId)
+                val info = container.launchers.metadata(r.romFile, t.platform, request.launcherId)
                 info to info?.coverArtPath?.let { loadCover(it) }
             }
             // …and the slots: the slot folder is the source of truth, so update the database
@@ -146,7 +158,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
                 .onFailure { Log.e(TAG, "Save info on open failed", it) }
             _state.update { it.copy(loadProgress = 0.85f, loadStep = "Loading cover art") }
             val (gameInfo, cover) = meta.await()
-            _state.update { it.copy(gameInfo = gameInfo, cover = cover, emulatorName = p.sourceLabel, loadProgress = 1f) }
+            _state.update { it.copy(gameInfo = gameInfo, cover = cover, emulatorName = t.appLabel, loadProgress = 1f) }
 
             combine(repo.slotsForGame(r.gameKey), repo.gameFlow(r.gameKey), container.prefs.slotSort) { slots, game, sort ->
                 sort to sorted(slots.map { it.toUi(isActive = it.id == game?.activeSlotId) }, sort)
@@ -167,12 +179,12 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
      * game's folder. False (error shown) if the folder can't be used.
      */
     private suspend fun syncFromFolder(): Boolean {
-        val (p, def, r) = Triple(profile!!, definition!!, rom!!)
+        val r = rom!!
         return runCatching {
             withContext(Dispatchers.IO) {
                 syncLock.withLock {
                     repo.migrateFrom(File(getApplication<Application>().filesDir, "games"))
-                    val entries = saveSets.resolve(p, def, r, repo.tracking(r.gameKey))
+                    val entries = saveSets.resolve(strategy, r, repo.tracking(r.gameKey))
                     repo.sync(r.gameKey) { saveDir -> saveSets.hashStored(entries, saveDir) }
                 }
             }
@@ -199,6 +211,8 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(error = e.message ?: e.toString()) }
         }
     }
+
+    private var initStarted = false
 
     /** True while [requestLoadSlot] checks the emulator, so repeated presses don't stack up. */
     private var checkingEmulator = false
@@ -230,15 +244,15 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
      * is, touching nothing; the user quits the game and loads again. False if we can't tell.
      */
     private suspend fun emulatorRunning(): Boolean {
-        val p = profile ?: return false
+        val t = target ?: return false
         return withContext(Dispatchers.IO) {
-            container.emulatorLauncher.isRunning(getApplication(), p.targetComponent)
+            container.emulatorLauncher.isRunning(getApplication(), t.targetComponent)
         } == true
     }
 
     fun confirmLoadSlot() {
         val target = _state.value.pendingSlot ?: return
-        val p = profile ?: return
+        val t = this.target ?: return
         viewModelScope.launch {
             _state.update { it.copy(isSwapping = true, pendingSlot = null) }
             try {
@@ -249,7 +263,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 withContext(Dispatchers.IO) { syncLock.withLock { syncAndSwap(target.id) } }
                 delay(container.prefs.launchDelayMs.first().toLong())
-                _events.emit(SaveSlotEvent.LaunchEmulator(p.targetComponent))
+                _events.emit(SaveSlotEvent.LaunchEmulator(t.targetComponent))
             } catch (e: Exception) {
                 Log.e(TAG, "Slot swap failed", e)
                 _state.update { it.copy(isSwapping = false, error = e.message ?: e.toString()) }
@@ -367,7 +381,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         throw IllegalStateException("The save files kept changing while being backed up. " +
-            "Is ${profile?.sourceLabel ?: "the emulator"} still running? Quit it and try again.")
+            "Is ${target?.appLabel ?: "the emulator"} still running? Quit it and try again.")
     }
 
     /**
@@ -384,7 +398,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             Log.e(TAG, "Restore of slot $slotId of $key didn't verify (attempt ${attempt + 1})")
         }
         throw IllegalStateException("Couldn't write the slot's save files correctly, so the game " +
-            "wasn't started. Is ${profile?.sourceLabel ?: "the emulator"} still running? Quit it and try again.")
+            "wasn't started. Is ${target?.appLabel ?: "the emulator"} still running? Quit it and try again.")
     }
 
     fun createSlot(name: String) {
@@ -419,15 +433,16 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The entries loads and saves work on: the emulator's, adjusted by this game's tracking. */
     private suspend fun entries(): List<LiveEntry> =
-        saveSets.resolve(profile!!, definition!!, rom!!, repo.tracking(rom!!.gameKey))
+        saveSets.resolve(strategy, rom!!, repo.tracking(rom!!.gameKey))
 
     /** Rebuild the game menu's list from the tracking settings and what's on disk now. */
     fun refreshTracked() {
-        val (p, def, r) = Triple(profile ?: return, definition ?: return, rom ?: return)
+        val r = rom ?: return
+        val st = strategy
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    saveSets.trackable(p, def, r, repo.tracking(r.gameKey)).map { t ->
+                    saveSets.trackable(st, r, repo.tracking(r.gameKey)).map { t ->
                         val e = t.entry
                         TrackedItemUi(
                             key = e.key, name = e.file.name, folder = e.file.parent.orEmpty(), label = t.label,
@@ -463,11 +478,11 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Switch one of the emulator's entries on or off for this game. */
     fun setTracked(key: String, on: Boolean) {
-        val (p, def) = (profile ?: return) to (definition ?: return)
+        val st = strategy ?: return
         val index = key.toIntOrNull() ?: return
-        val entry = def.layout(p.layoutId)?.entries?.getOrNull(index) ?: return
-        val default = entry.optionalLabel == null || index in p.enabledOptionalSet
-        val k = GameTracking.overrideKey(def.id, index)
+        val entry = st.layout.entries.getOrNull(index) ?: return
+        val default = entry.optionalLabel == null || index in st.enabledOptional
+        val k = GameTracking.overrideKey(st.definition.id, index)
         changeTracking(null) { t -> t.copy(overrides = if (on == default) t.overrides - k else t.overrides + (k to on)) }
     }
 
@@ -478,12 +493,13 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Track a file or folder picked by the user, unless it would clash with something. */
     fun addCustom(path: String, isDir: Boolean) {
-        val (p, def, r) = Triple(profile ?: return, definition ?: return, rom ?: return)
+        val r = rom ?: return
+        val st = strategy
         viewModelScope.launch {
             val problem = withContext(Dispatchers.IO) {
                 val f = File(path).normalize()
                 val tracking = repo.tracking(r.gameKey)
-                val others = runCatching { saveSets.trackable(p, def, r, tracking) }.getOrDefault(emptyList())
+                val others = runCatching { saveSets.trackable(st, r, tracking) }.getOrDefault(emptyList())
                 val root = repo.root().normalize().path
                 when {
                     !f.exists() -> "$path doesn't exist."

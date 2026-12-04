@@ -75,6 +75,11 @@ class AppPreferences(private val context: Context) {
         /** Device-only (never in the config file): a fresh install has neither, so the wizard runs. */
         private val KEY_SETUP_DONE = booleanPreferencesKey("setup_done")
         private val KEY_SETUP_RERUN = booleanPreferencesKey("setup_rerun")
+        /** Which [SETUP_VERSION] the setup was made with. Device-only. */
+        private val KEY_SETUP_VERSION = intPreferencesKey("setup_version")
+
+        /** 2: emulator setups per platform + app, separate from launchers' profiles. */
+        const val SETUP_VERSION = 2
 
         /**
          * Settings that belong to the user's setup and go into SaveSlots/config (see ConfigStore),
@@ -134,13 +139,16 @@ class AppPreferences(private val context: Context) {
     )
 
     /**
-     * An install that predates the wizard: has it been set up (any setting stored)? Then it's
-     * marked done, so updating doesn't show the wizard; a fresh install has nothing stored.
+     * A setup made by a SaveSlots whose setup worked differently (an older [SETUP_VERSION]) can't
+     * be used as it is: the setup wizard runs again (it restores what it can from the config file).
      */
-    suspend fun markSetupDoneIfConfigured(hasProfiles: Boolean) {
-        val p = context.dataStore.data.first()
-        if (p[KEY_SETUP_DONE] != null) return
-        if (hasProfiles || p.asMap().isNotEmpty()) context.dataStore.edit { it[KEY_SETUP_DONE] = true }
+    suspend fun checkSetupVersion() {
+        if (context.dataStore.data.first()[KEY_SETUP_VERSION] == SETUP_VERSION) return
+        context.dataStore.edit {
+            if (it[KEY_SETUP_DONE] == true) it[KEY_SETUP_DONE] = false
+            it[KEY_SETUP_RERUN] = false
+            it[KEY_SETUP_VERSION] = SETUP_VERSION
+        }
     }
 
     suspend fun setSetupDone(done: Boolean, rerun: Boolean = false) = context.dataStore.edit {

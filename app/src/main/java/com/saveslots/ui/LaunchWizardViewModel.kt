@@ -8,13 +8,12 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.saveslots.SaveSlotsApp
-import com.saveslots.data.db.ProfileEntity
-import com.saveslots.data.model.EmulatorDefinition
+import com.saveslots.data.db.EmulatorSetupEntity
+import com.saveslots.data.db.LaunchRuleEntity
 import com.saveslots.data.model.LaunchRequest
-import com.saveslots.domain.MatchKind
 import com.saveslots.domain.SaveLocation
-import com.saveslots.launcher.LaunchContract
 import com.saveslots.launcher.LaunchRules
+import com.saveslots.launcher.LaunchTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -43,17 +42,21 @@ data class WizardUiState(
     val system: String? = null,
     val locations: List<LocationChoiceUi> = emptyList(),   // recognised emulator: its save locations
     val location: SaveLocation? = null,                     // the chosen one (or the picked folder)
-    val custom: Boolean = false,                            // not recognised: saves = {romName}.* in a folder
+    val custom: Boolean = false,                            // not recognised: a folder, or each game's own picks
+    val perGame: Boolean = false,                           // not recognised: each game's files picked in its game menu
+    val savesKnown: Boolean = false,                        // the app's setup for the system is confirmed: no Saves step
+    val savesSummary: String = "",
     val wholeFolder: Boolean = true,
     val message: String? = null,
-    val doneProfileId: String? = null
+    val done: LaunchTarget? = null
 )
 
 /**
  * The launch wizard: a game was launched with no profile and no launch rule (a launcher SaveSlots
- * has no integration for). It asks which installed app is the emulator, the system, and where the
- * saves are, then makes a MANUAL profile and a launch rule for the ROM's folder (or this game).
- * The launch itself is relayed as received (LaunchContract), so no launch knowledge is needed.
+ * has no integration for). It asks which installed app is the emulator and the platform, then
+ * makes a launch rule for the ROM's folder (or this game). Where that app keeps the platform's
+ * saves is its emulator setup (shared with every launcher): asked here only while it's new or
+ * just SaveSlots' guess. The launch itself is relayed as received (LaunchContract).
  */
 class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -63,6 +66,8 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
 
     private lateinit var request: LaunchRequest
     private val rom get() = File(request.romPath)
+    /** The setup the Saves step edits (stored when the wizard finishes). */
+    private var setup: EmulatorSetupEntity? = null
 
     fun start(request: LaunchRequest, wholeFolder: Boolean) {
         if (this::request.isInitialized) return
@@ -86,59 +91,80 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pickSystem(system: String) = viewModelScope.launch {
         val app = _state.value.app ?: return@launch
-        val def = app.definitionId?.let(c.definitions::get)?.takeIf { it.supportsSystem(system) }
-        if (def == null) {
-            // Not recognised (or not for this system): the user picks the save folder.
-            _state.update { it.copy(system = system, custom = true, locations = emptyList(), location = null, step = WizardStep.Saves) }
+        val roms = rom.parentFile?.listFiles { f -> f.isFile && f.extension.equals(rom.extension, true) }?.take(50).orEmpty()
+        val existing = c.emulatorSetups.get(system, app.packageName)
+        val s = existing ?: c.emulatorSetups.guessed(system, app.packageName, app.packageName, roms)
+        setup = s
+        if (existing?.confirmed == true) {
+            // Set up already (Setup → Emulators, or an earlier run): nothing to ask.
+            _state.update {
+                it.copy(system = system, savesKnown = true, savesSummary = summary(s), step = WizardStep.Scope)
+            }
             return@launch
         }
-        val p = draftProfile(def, system, def.layouts.first().id, "")
-        val (choices, guess) = withContext(Dispatchers.IO) {
-            val roms = rom.parentFile?.listFiles { f -> f.isFile && f.extension.equals(rom.extension, true) }?.toList().orEmpty()
-            val defaults = c.locationGuesser.defaults(def, p)
-            val g = c.locationGuesser.guess(def, p, roms)
-            val all = defaults + listOfNotNull(g.location.takeIf { it !in defaults })
-            all.map { loc ->
+        val def = c.emulatorSetups.definitionOf(s)
+        if (def == null) {
+            // Not recognised (or not for this platform): a folder with files named after the game,
+            // or the game's own picks.
+            _state.update {
+                it.copy(system = system, savesKnown = false, custom = true, perGame = false, locations = emptyList(),
+                    location = null, step = WizardStep.Saves)
+            }
+            return@launch
+        }
+        val choices = withContext(Dispatchers.IO) {
+            val defaults = c.locationGuesser.defaults(def, s.savesLike)
+            val chosen = SaveLocation(s.layoutId, s.baseDir)
+            val g = c.locationGuesser.guess(def, app.packageName, s.savesLike, system, roms)
+            (defaults + listOfNotNull(chosen.takeIf { it !in defaults })).map { loc ->
                 val layout = def.layout(loc.layoutId)
                 LocationChoiceUi(
                     layoutId = loc.layoutId, baseDir = loc.baseDir, label = layout?.label ?: loc.layoutId,
                     preview = if (layout?.isPerRom == true) "Next to each game: ${rom.parent}" else loc.baseDir,
-                    selected = loc == g.location,
+                    selected = loc == chosen,
                     detected = g.reason.takeIf { loc == g.location && it != "default" }
                 )
-            } to g.location
+            }
         }
         _state.update {
-            it.copy(system = system, custom = false, locations = choices, location = guess, step = WizardStep.Saves)
+            it.copy(system = system, savesKnown = false, custom = false, perGame = false, locations = choices,
+                location = SaveLocation(s.layoutId, s.baseDir), step = WizardStep.Saves)
         }
     }
 
     fun chooseLocation(choice: LocationChoiceUi) = _state.update { s ->
-        s.copy(location = SaveLocation(choice.layoutId, choice.baseDir),
+        s.copy(location = SaveLocation(choice.layoutId, choice.baseDir), perGame = false,
             locations = s.locations.map { it.copy(selected = it == choice) })
     }
 
+    /** Not recognised: no folder, each game's save files are picked in its game menu. */
+    fun choosePerGame() = _state.update { it.copy(perGame = true, location = null, message = null) }
+
     /** A browsed save folder: the custom layout, or the recognised emulator's single-folder one. */
     fun pickFolder(path: String) = _state.update { s ->
-        val def = definitionFor(s)
+        val def = setup?.let(c.emulatorSetups::definitionOf)
         val layout = if (s.custom) "folder" else def?.layouts?.firstOrNull { !it.isPerRom }?.id ?: "folder"
-        s.copy(location = SaveLocation(layout, path), locations = s.locations.map { it.copy(selected = false) }, message = null)
+        s.copy(location = SaveLocation(layout, path), perGame = false,
+            locations = s.locations.map { it.copy(selected = false) }, message = null)
     }
 
     fun toScope() {
-        if (_state.value.location == null) return _state.update { it.copy(message = "Choose where the saves are first.") }
-        _state.update { it.copy(step = WizardStep.Scope, message = null) }
+        val s = _state.value
+        if (s.location == null && !s.perGame) return _state.update { it.copy(message = "Choose where the saves are first.") }
+        val chosen = chosenSetup() ?: return
+        _state.update { it.copy(step = WizardStep.Scope, message = null, savesSummary = summary(chosen)) }
     }
 
     fun setWholeFolder(whole: Boolean) = _state.update { it.copy(wholeFolder = whole) }
 
     /** Back one step; false at the first (the caller cancels). */
     fun back(): Boolean {
-        val prev = when (_state.value.step) {
+        val s = _state.value
+        val prev = when (s.step) {
             WizardStep.App -> return false
             WizardStep.System -> WizardStep.App
             WizardStep.Saves -> WizardStep.System
-            WizardStep.Scope -> WizardStep.Saves
+            WizardStep.Scope -> if (s.savesKnown) WizardStep.System else WizardStep.Saves
         }
         _state.update { it.copy(step = prev, message = null) }
         return true
@@ -148,45 +174,37 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val app = s.app ?: return@launch
         val system = s.system ?: return@launch
-        val loc = s.location ?: return@launch
-        val def = definitionFor(s) ?: return@launch
-        val key = LaunchRules.keyFor(rom, s.wholeFolder)
-        val profile = draftProfile(def, system, loc.layoutId, loc.baseDir).let {
-            it.copy(id = "$system/manual_${slug(app.label)}_${(key.hashCode() and 0xFFFF).toString(16)}")
-        }
+        val chosen = chosenSetup() ?: return@launch
+        val rule = LaunchRuleEntity(LaunchRules.keyFor(rom, s.wholeFolder), system, app.component, app.label)
         runCatching {
-            c.profiles.upsert(profile)
-            c.launchRules.set(key, profile.id)
+            if (!s.savesKnown) c.emulatorSetups.upsert(chosen.copy(confirmed = true))
+            c.launchRules.set(rule)
         }.onFailure { e ->
             Log.e("SaveSlots", "Saving the launch setup failed", e)
             return@launch _state.update { it.copy(message = "Couldn't save the setup: ${e.message}") }
         }
-        _state.update { it.copy(doneProfileId = profile.id) }
+        _state.update {
+            it.copy(done = LaunchTarget(system, app.component, app.label, app.packageName, fromRule = true))
+        }
     }
 
     // ---- helpers ------------------------------------------------------------------------------
 
-    private fun definitionFor(s: WizardUiState): EmulatorDefinition? =
-        if (s.custom) c.definitions.get(CUSTOM_DEFINITION)
-        else s.app?.definitionId?.let(c.definitions::get)
+    /** The emulator setup as the wizard's choices make it. */
+    private fun chosenSetup(): EmulatorSetupEntity? {
+        val s = _state.value
+        val base = setup ?: return null
+        if (s.savesKnown) return base
+        if (s.perGame) return base.copy(definitionId = "", layoutId = "", baseDir = "", enabledOptional = "")
+        val loc = s.location ?: return null
+        return if (s.custom) base.copy(definitionId = CUSTOM_DEFINITION, layoutId = loc.layoutId, baseDir = loc.baseDir)
+        else base.copy(layoutId = loc.layoutId, baseDir = loc.baseDir,
+            enabledOptional = if (loc.layoutId == base.layoutId) base.enabledOptional else "")
+    }
 
-    /**
-     * The profile the wizard would save. The command isn't used to launch (the launcher's intent
-     * is relayed): it records the intent's extras in ES-DE's `%EXTRA_name%=value` form, so save
-     * location detection can read e.g. RetroArch's core and config file from it.
-     */
-    private fun draftProfile(def: EmulatorDefinition, system: String, layoutId: String, baseDir: String): ProfileEntity {
-        val app = _state.value.app!!
-        val extras = request.forwardIntent.extras
-        @Suppress("DEPRECATION")
-        val command = extras?.keySet().orEmpty()
-            .filter { it !in setOf(LaunchContract.EXTRA_PROFILE, LaunchContract.EXTRA_ROM_PATH, LaunchContract.EXTRA_LAUNCHER) }
-            .joinToString(" ") { "%EXTRA_$it%=${extras?.get(it)}" }
-        return ProfileEntity(
-            id = "$system/manual", system = system, esdeLabel = "", sourceLabel = app.label,
-            command = command, targetComponent = app.component, matchKind = MatchKind.MANUAL.name,
-            definitionId = def.id, layoutId = layoutId, baseDir = baseDir
-        )
+    private fun summary(s: EmulatorSetupEntity): String = when {
+        !s.hasDefinition -> "each game's save files are picked in its game menu (Start)"
+        else -> "saves in ${s.baseDir.ifEmpty { "the game's folder" }}"
     }
 
     /** Installed apps, recognised emulators first, each with the activity a launch goes to. */
@@ -195,14 +213,14 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
         val defs = c.definitions.all()
         return c.detector.installedApps().mapNotNull { app ->
             val def = defs.firstOrNull { it.app(app.packageName) != null }
-            val known = def?.app(app.packageName)?.component?.let { def to it }
-            val component: String = known?.second ?: run {
+            val component: String = def?.app(app.packageName)?.component ?: run {
                 // The activity that opens files (what a launcher's VIEW intent reaches), else the app's main one.
                 val probe = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://probe/rom.bin"), "*/*")
                     .setPackage(app.packageName)
                 pm.queryIntentActivities(probe, 0).firstOrNull()?.activityInfo?.let { ComponentName(it.packageName, it.name) }
-                    ?: pm.getLaunchIntentForPackage(app.packageName)?.component
-            }?.flattenToString() ?: return@mapNotNull null
+                    ?.flattenToString()
+                    ?: pm.getLaunchIntentForPackage(app.packageName)?.component?.flattenToString()
+            } ?: return@mapNotNull null
             WizardApp(app.packageName, app.label, component, def?.id, def?.name)
         }.sortedWith(compareBy<WizardApp> { it.definitionId == null }.thenBy { it.label.lowercase() })
     }
@@ -212,8 +230,6 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
         if (folder in known) return folder
         return EXTENSION_SYSTEMS[rom.extension.lowercase()] ?: folder.ifEmpty { "other" }
     }
-
-    private fun slug(s: String) = s.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "app" }
 
     private companion object {
         const val CUSTOM_DEFINITION = "custom"
