@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
-enum class SetupStep { PERMISSIONS, FOLDER, MIGRATE, LAUNCHERS, LAUNCHER }
+enum class SetupStep { PERMISSIONS, FOLDER, MIGRATE, EMULATORS, LAUNCHERS, LAUNCHER }
 
 data class SetupWizardState(
     val step: SetupStep = SetupStep.PERMISSIONS,
@@ -37,7 +37,8 @@ data class SetupWizardState(
 /**
  * The setup wizard (first start after installing, or again from setup): permissions → SaveSlots
  * folder (restoring the setup saved there) → copying slots in when moving from elsewhere →
- * launchers, each with its own wizard step (LauncherSetup.Wizard). Finishing marks setup done.
+ * emulators (where each keeps its saves) → launchers, each with its own wizard step
+ * (LauncherSetup.Wizard). Finishing marks setup done.
  */
 class SetupWizardViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -69,7 +70,8 @@ class SetupWizardViewModel(app: Application) : AndroidViewModel(app) {
             SetupStep.PERMISSIONS -> return false
             SetupStep.FOLDER -> SetupStep.PERMISSIONS
             SetupStep.MIGRATE -> SetupStep.FOLDER
-            SetupStep.LAUNCHERS -> if (s.slotGames == 0) SetupStep.MIGRATE else SetupStep.FOLDER
+            SetupStep.EMULATORS -> if (s.slotGames == 0) SetupStep.MIGRATE else SetupStep.FOLDER
+            SetupStep.LAUNCHERS -> SetupStep.EMULATORS
             SetupStep.LAUNCHER -> SetupStep.LAUNCHERS
         }
         goTo(prev)
@@ -120,7 +122,7 @@ class SetupWizardViewModel(app: Application) : AndroidViewModel(app) {
         val games = countGames(root)
         _state.update {
             it.copy(busy = false, slotGames = games,
-                step = if (games == 0) SetupStep.MIGRATE else SetupStep.LAUNCHERS)
+                step = if (games == 0) SetupStep.MIGRATE else SetupStep.EMULATORS)
         }
     }
 

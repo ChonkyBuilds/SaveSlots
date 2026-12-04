@@ -46,6 +46,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.saveslots.ui.input.*
 import com.saveslots.ui.theme.*
 import com.saveslots.launcher.LauncherStatus
@@ -68,14 +69,15 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
     }
     // What setup lends a launcher integration's page.
     var afterMessage by remember { mutableStateOf<() -> Unit>({}) }
+    var wizardButtons by remember { mutableStateOf<List<PadButton>?>(null) }   // non-null: wizard open
+    // Which page: null = main settings, EMULATORS, OTHER_LAUNCHERS, or a launcher integration's id.
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
     val host = object : SetupHost {
         override fun pickFolder(onPicked: (path: String) -> Unit) = pickFolder(onPicked)
         override fun showMessage(text: String, onDismiss: () -> Unit) { afterMessage = onDismiss; vm.message(text) }
+        override fun openEmulators() { page = EMULATORS }
     }
-
-    var wizardButtons by remember { mutableStateOf<List<PadButton>?>(null) }   // non-null: wizard open
-    // Which page: null = main settings, OTHER_LAUNCHERS, or a launcher integration's id.
-    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    val emulatorsVm: EmulatorsViewModel = viewModel()
     BackHandler(enabled = page != null) { page = null }
     // Compose's D-pad focus search prefers a focusable already on screen over laying out more list
     // rows, so the back arrow only takes focus once the list's first row shows.
@@ -105,6 +107,7 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
             Text(
                 when (page) {
                     null -> "SaveSlots setup"
+                    EMULATORS -> "Emulators"
                     OTHER_LAUNCHERS -> "Other launchers"
                     else -> integrations.firstOrNull { it.id == page }?.name ?: "Launcher"
                 },
@@ -133,12 +136,30 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
                         RunningCheckStatus(state.rootDir)
                         IntegrationRow(
                             "Run the setup wizard again",
-                            "Permissions, SaveSlots folder and launchers, step by step",
+                            "Permissions, SaveSlots folder, emulators and launchers, step by step",
                             attention = false,
                             onOpen = vm::rerunWizard
                         )
                     }
                 }
+            item {
+                Section("Emulators") {
+                    val es by emulatorsVm.state.collectAsState()
+                    val all = es.platforms.flatMap { it.rows }
+                    val setUp = all.count { it.setUp }
+                    val toCheck = all.count { it.setUp && !it.confirmed }
+                    IntegrationRow(
+                        "Emulators and their save folders",
+                        when {
+                            es.loading -> "Looking for emulators…"
+                            es.problems.isNotEmpty() -> "${es.problems.size} save definition(s) have mistakes"
+                            toCheck > 0 -> "$setUp set up · $toCheck guessed, check them"
+                            else -> "$setUp set up · ${all.size - setUp} more installed"
+                        },
+                        attention = toCheck > 0 || es.problems.isNotEmpty()
+                    ) { page = EMULATORS }
+                }
+            }
             item {
                 Section("Controller") {
                     val mapping = LocalGamepad.current.mapping
@@ -204,6 +225,10 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
                 }
             }
             OTHER_LAUNCHERS -> OtherLaunchersPage(state, vm, Modifier.weight(1f).fillMaxWidth())
+            EMULATORS -> {
+                LaunchedEffect(Unit) { emulatorsVm.refresh() }
+                EmulatorsPage(emulatorsVm, host, Modifier.weight(1f).fillMaxWidth())
+            }
             else -> {
                 val setup = integrations.firstOrNull { it.id == p }?.setup
                 if (setup != null) setup.Page(host, Modifier.weight(1f).fillMaxWidth())
@@ -268,8 +293,9 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
     } // Box
 }
 
-/** Page id for launchers without an integration (never a registered integration's id). */
+/** Page ids for launchers without an integration and for emulators (never a registered integration's id). */
 private const val OTHER_LAUNCHERS = "other-launchers"
+private const val EMULATORS = "emulators"
 
 /** Launchers without an integration: how to set one up, and the launch wizard's setups. */
 @Composable

@@ -65,6 +65,7 @@ fun SetupWizard(hasStoragePermission: Boolean, onGrantStorage: () -> Unit, onExi
                 SetupStep.PERMISSIONS -> "Permissions"
                 SetupStep.FOLDER -> "SaveSlots folder"
                 SetupStep.MIGRATE -> "Bring your save slots"
+                SetupStep.EMULATORS -> "Emulators"
                 SetupStep.LAUNCHERS -> "Launchers"
                 SetupStep.LAUNCHER -> launchers.firstOrNull { it.id == s.launcherId }?.name ?: "Launcher"
             }
@@ -77,7 +78,22 @@ fun SetupWizard(hasStoragePermission: Boolean, onGrantStorage: () -> Unit, onExi
             when (s.step) {
                 SetupStep.PERMISSIONS -> PermissionsStep(hasStoragePermission, onGrantStorage, { vm.goTo(SetupStep.FOLDER) }, body)
                 SetupStep.FOLDER -> FolderStep(s, onChange = { host.pickFolder(vm::setRoot) }, onContinue = vm::confirmFolder, body)
-                SetupStep.MIGRATE -> MigrateStep(s, onCheck = vm::recheckSlots, onContinue = { vm.goTo(SetupStep.LAUNCHERS) }, body)
+                SetupStep.MIGRATE -> MigrateStep(s, onCheck = vm::recheckSlots, onContinue = { vm.goTo(SetupStep.EMULATORS) }, body)
+                SetupStep.EMULATORS -> {
+                    val emulatorsVm: EmulatorsViewModel = viewModel()
+                    LaunchedEffect(Unit) { emulatorsVm.refresh() }   // a restored setup, new apps
+                    EmulatorsPage(
+                        emulatorsVm, host, body,
+                        intro = "These emulators SaveSlots knows are installed. Check where each keeps its saves " +
+                            "(\"Set up\" uses the folder shown). Any you skip are guessed the first time a game " +
+                            "is launched, and can be checked later in Setup → Emulators.",
+                        footer = {
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                PrimaryButton("Continue") { vm.goTo(SetupStep.LAUNCHERS) }
+                            }
+                        }
+                    )
+                }
                 SetupStep.LAUNCHERS -> LaunchersStep(s, onOpen = vm::openLauncher, onFinish = vm::finish, body)
                 SetupStep.LAUNCHER -> {
                     val setup = launchers.firstOrNull { it.id == s.launcherId }?.setup

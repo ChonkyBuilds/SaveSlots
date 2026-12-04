@@ -52,4 +52,10 @@ interface SetupHost {
 
     /** Shows a message in setup's dialog; [onDismiss] runs when the user closes it. */
     fun showMessage(text: String, onDismiss: () -> Unit = {})
+
+    /**
+     * Opens Setup → Emulators (where each emulator keeps its saves), if this host has it; the
+     * setup wizard doesn't (it has its own emulators step).
+     */
+    fun openEmulators() {}
 }

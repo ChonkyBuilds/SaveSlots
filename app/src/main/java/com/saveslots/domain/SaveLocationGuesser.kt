@@ -88,23 +88,30 @@ class SaveLocationGuesser(private val saveSets: SaveSetManager) {
     ): LocationGuess? {
         var best: Pair<SaveLocation, Int>? = null
         for (loc in choices) {
-            val layout = def.layout(loc.layoutId) ?: continue
-            // A per-core folder counts a save in any core's folder.
-            val bases = if (CORE_VAR in loc.baseDir)
-                File(loc.baseDir.substringBefore(CORE_VAR)).listFiles { f -> f.isDirectory }.orEmpty()
-                    .map { loc.baseDir.replace(CORE_VAR, it.name) }
-            else listOf(loc.baseDir)
-            val found = roms.count { rom ->
-                val id = RomIdentity(rom, system)
-                bases.any { base ->
-                    runCatching {
-                        saveSets.resolve(SaveStrategy(def, layout, base, emptySet()), id).any { it.liveFiles().isNotEmpty() }
-                    }.getOrDefault(false)
-                }
-            }
+            val found = countExisting(def, loc, system, roms)
             if (found > (best?.second ?: 0)) best = loc to found
         }
         return best?.let { (loc, n) -> LocationGuess(loc, "existing saves for $n game${if (n == 1) "" else "s"}") }
+    }
+
+    /**
+     * How many of [roms] have a save at [loc]. A per-core folder (`{core}`) counts a save in any
+     * core's folder; a ROM whose variables can't be read counts as none.
+     */
+    fun countExisting(def: EmulatorDefinition, loc: SaveLocation, system: String, roms: List<File>): Int {
+        val layout = def.layout(loc.layoutId) ?: return 0
+        val bases = if (CORE_VAR in loc.baseDir)
+            File(loc.baseDir.substringBefore(CORE_VAR)).listFiles { f -> f.isDirectory }.orEmpty()
+                .map { loc.baseDir.replace(CORE_VAR, it.name) }
+        else listOf(loc.baseDir)
+        return roms.count { rom ->
+            val id = RomIdentity(rom, system)
+            bases.any { base ->
+                runCatching {
+                    saveSets.resolve(SaveStrategy(def, layout, base, emptySet()), id).any { it.liveFiles().isNotEmpty() }
+                }.getOrDefault(false)
+            }
+        }
     }
 
     companion object {

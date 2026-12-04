@@ -1,0 +1,285 @@
+package com.saveslots.ui
+
+import android.app.Application
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.saveslots.SaveSlotsApp
+import com.saveslots.data.db.EmulatorSetupEntity
+import com.saveslots.data.model.EmulatorDefinition
+import com.saveslots.data.model.Platforms
+import com.saveslots.domain.InstalledApp
+import com.saveslots.domain.LocationGuess
+import com.saveslots.domain.RomIdentity
+import com.saveslots.domain.SaveLocation
+import com.saveslots.domain.layoutForFolder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class EmulatorsState(
+    val loading: Boolean = true,
+    val platforms: List<PlatformUi> = emptyList(),
+    /** Platforms left out of [platforms] while [showAll] is off (no games for them in a launcher). */
+    val hiddenPlatforms: Int = 0,
+    val showAll: Boolean = false,
+    /** Save definitions left out, and why (SaveSlots/emulators files with mistakes). */
+    val problems: List<String> = emptyList(),
+    val apps: List<InstalledApp> = emptyList(),
+    /** Every platform an app can be added for: (name, display name). */
+    val addPlatforms: List<Pair<String, String>> = emptyList(),
+    val message: String? = null
+)
+
+data class PlatformUi(val name: String, val fullName: String, val romCount: Int, val rows: List<EmulatorRowUi>)
+
+/** One app on one platform: what SaveSlots knows, and the setup if there is one. */
+data class EmulatorRowUi(
+    val platform: String,
+    val packageName: String,
+    val appLabel: String,
+    val installed: Boolean,
+    val definitionName: String?,          // null: SaveSlots doesn't know where it keeps saves
+    val setUp: Boolean,
+    val confirmed: Boolean,
+    val folder: String?,                  // where saves are looked for (set up), or would be (the guess)
+    val guessReason: String?,             // why SaveSlots thinks so
+    val locations: List<LocationChoiceUi>,  // the "Change" menu (without Browse)
+    val canBrowse: Boolean,
+    val optionals: List<OptionalUi>,
+    val detected: String?
+)
+
+data class OptionalUi(val index: Int, val label: String, val enabled: Boolean)
+
+/**
+ * Setup → Emulators: how each emulator app keeps each platform's saves (emulator setups), for
+ * every launcher. Lists the installed apps SaveSlots' save definitions know, grouped by platform
+ * (the platforms launchers have games for first), plus any app set up by hand. A setup made from
+ * SaveSlots' guess (when a game was first launched, or an emulator ticked in a launcher's page)
+ * is marked until the user confirms or changes it.
+ */
+class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val c = app as SaveSlotsApp
+
+    private val _state = MutableStateFlow(EmulatorsState())
+    val state: StateFlow<EmulatorsState> = _state.asStateFlow()
+
+    private var apps: List<InstalledApp> = emptyList()
+    private var inUse: Set<String> = emptySet()
+    private var roms: Map<String, List<File>> = emptyMap()
+    private var fullNames: Map<String, String> = emptyMap()
+    /** Per platform + package: each layout's default location and the guess. Computed off the main thread. */
+    private val locationInfo = mutableMapOf<Pair<String, String>, Pair<List<SaveLocation>, LocationGuess>>()
+    private val detected = mutableMapOf<Pair<String, String>, String>()
+    private val pending = mutableSetOf<Pair<String, String>>()
+
+    init {
+        viewModelScope.launch { reload() }
+        c.emulatorSetups.all().onEach { rebuild() }.launchIn(viewModelScope)
+    }
+
+    /** Re-reads installed apps, definitions and the launchers' games. */
+    fun refresh() = viewModelScope.launch { reload() }
+
+    private suspend fun reload() {
+        _state.update { it.copy(loading = true) }
+        withContext(Dispatchers.IO) {
+            c.definitions.invalidate()
+            apps = c.detector.installedApps()
+            inUse = c.launchers.all.flatMap { runCatching { it.platforms() }.getOrDefault(emptySet()) }.toSet()
+            roms = inUse.associateWith { p -> c.launchers.all.flatMap { runCatching { it.roms(p) }.getOrDefault(emptyList()) } }
+            fullNames = runCatching { c.esdeCatalog.systems.associate { it.name to it.fullName } }.getOrDefault(emptyMap())
+        }
+        _state.update { it.copy(loading = false, apps = apps, problems = c.definitions.problems()) }
+        rebuild()
+    }
+
+    fun setShowAll(on: Boolean) = viewModelScope.launch { _state.update { it.copy(showAll = on) }; rebuild() }
+
+    private suspend fun rebuild() {
+        if (_state.value.loading) return
+        val setups = c.emulatorSetups.allNow()
+        val defs = c.definitions.all()
+        val labels = apps.associate { it.packageName to it.label }
+        // Every platform an installed known app covers, or a setup exists for.
+        val rowsByPlatform = linkedMapOf<String, MutableMap<String, EmulatorSetupEntity?>>()
+        for (app in apps) for (def in defs.filter { it.app(app.packageName) != null })
+            for (p in def.systems.filter { it != "*" }) rowsByPlatform.getOrPut(p) { linkedMapOf() }[app.packageName] = null
+        for (s in setups) rowsByPlatform.getOrPut(s.platform) { linkedMapOf() }[s.packageName] = s
+
+        val showAll = _state.value.showAll || inUse.isEmpty()
+        val shown = rowsByPlatform.keys.filter { showAll || it in inUse || setups.any { s -> s.platform == it } }
+        val platforms = shown.sortedWith(compareBy({ it !in inUse }, { name(it).lowercase() })).map { p ->
+            val rows = rowsByPlatform[p]!!.map { (pkg, setup) ->
+                row(p, pkg, labels[pkg], setup)
+            }.sortedWith(compareBy({ !it.setUp }, { it.appLabel.lowercase() }))
+            PlatformUi(p, name(p), roms[p]?.size ?: 0, rows)
+        }
+        val addable = (inUse + rowsByPlatform.keys + Platforms.all).sortedWith(compareBy({ it !in inUse }, { name(it).lowercase() }))
+        _state.update {
+            it.copy(platforms = platforms, hiddenPlatforms = rowsByPlatform.size - shown.size,
+                addPlatforms = addable.map { p -> p to name(p) })
+        }
+        // Work out guesses and save counts not known yet; each arrives with another rebuild.
+        for (pl in platforms) for (r in pl.rows) {
+            val key = r.platform to r.packageName
+            if (key !in locationInfo && key !in pending && r.definitionName != null) computeLocations(r.platform, r.packageName)
+        }
+    }
+
+    private fun name(platform: String) = fullNames[platform] ?: Platforms.displayName(platform)
+
+    private fun row(platform: String, pkg: String, label: String?, setup: EmulatorSetupEntity?): EmulatorRowUi {
+        val savesLike = setup?.savesLike ?: pkg
+        val def = setup?.let(c.emulatorSetups::definitionOf)
+            ?: if (setup == null) c.definitions.forPackage(pkg, platform) ?: c.definitions.forPackage(savesLike, platform) else null
+        val info = locationInfo[platform to pkg]
+        val layout = setup?.let { s -> def?.layout(s.layoutId) }
+        val current = setup?.takeIf { it.hasDefinition }?.let { SaveLocation(it.layoutId, it.baseDir) }
+        return EmulatorRowUi(
+            platform = platform, packageName = pkg, appLabel = label ?: pkg, installed = label != null,
+            definitionName = def?.name,
+            setUp = setup != null,
+            confirmed = setup?.confirmed == true,
+            folder = when {
+                current != null && def != null -> describe(def, current, platform)
+                setup == null && def != null -> info?.second?.location?.let { describe(def, it, platform) }
+                else -> null
+            },
+            guessReason = info?.second?.reason?.takeIf { it != "default" },
+            locations = if (def != null && current != null && info != null) choices(def, current, info, platform) else emptyList(),
+            canBrowse = def?.layouts?.any { !it.isPerRom } == true,
+            optionals = layout?.entries?.withIndex()?.filter { it.value.optionalLabel != null }
+                ?.map { (i, e) -> OptionalUi(i, e.optionalLabel!!, i in setup?.enabledOptionalSet.orEmpty()) }.orEmpty(),
+            detected = detected[platform to pkg]
+        )
+    }
+
+    /** The "Change" menu: each layout at its default folder, plus the guess and the current one if they're neither. */
+    private fun choices(
+        def: EmulatorDefinition, current: SaveLocation, info: Pair<List<SaveLocation>, LocationGuess>, platform: String
+    ): List<LocationChoiceUi> {
+        val (defaults, guess) = info
+        val all = defaults + listOf(guess.location, current).filter { it !in defaults }.distinct()
+        return all.map { loc ->
+            LocationChoiceUi(
+                layoutId = loc.layoutId, baseDir = loc.baseDir, label = def.layout(loc.layoutId)?.label ?: loc.layoutId,
+                preview = describe(def, loc, platform),
+                selected = loc == current,
+                detected = guess.reason.takeIf { guess.location == loc && guess.reason != "default" }
+            )
+        }
+    }
+
+    /** A location for display; a per-ROM one shows an example ROM's folder, {core} says so. */
+    private fun describe(def: EmulatorDefinition, loc: SaveLocation, platform: String): String {
+        val base = loc.baseDir.replace(EmulatorDefinition.CORE_VAR, "<core>")
+        if (def.layout(loc.layoutId)?.isPerRom != true) return base
+        val example = roms[platform]?.firstOrNull()
+            ?.let { runCatching { RomIdentity(it, platform).expand(loc.baseDir.replace("/" + EmulatorDefinition.CORE_VAR, "")) }.getOrNull() }
+        return "Next to each ROM" + (example?.let { ", e.g. $it" } ?: "")
+    }
+
+    /** The defaults and guess for one app on one platform, and how many games have saves where its setup looks. */
+    private fun computeLocations(platform: String, pkg: String) {
+        pending += platform to pkg
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val setup = c.emulatorSetups.get(platform, pkg)
+                val savesLike = setup?.savesLike ?: pkg
+                val def = setup?.let(c.emulatorSetups::definitionOf)
+                    ?: c.definitions.forPackage(pkg, platform) ?: c.definitions.forPackage(savesLike, platform)
+                    ?: return@withContext null
+                val list = roms[platform].orEmpty()
+                val info = c.locationGuesser.defaults(def, savesLike) to
+                    c.locationGuesser.guess(def, pkg, savesLike, platform, list)
+                val count = setup?.takeIf { it.hasDefinition && list.isNotEmpty() }?.let {
+                    c.locationGuesser.countExisting(def, SaveLocation(it.layoutId, it.baseDir), platform, list)
+                }
+                Triple(info, count, list.size)
+            }
+            pending -= platform to pkg
+            if (result == null) return@launch
+            val (info, count, total) = result
+            locationInfo[platform to pkg] = info
+            if (count != null) detected[platform to pkg] = "Existing saves found for $count of $total games"
+            else detected.remove(platform to pkg)
+            rebuild()
+        }
+    }
+
+    // ---- changes ------------------------------------------------------------------------------
+
+    /** Set an app up for a platform with SaveSlots' guess (confirmed: the user chose it). */
+    fun setUp(platform: String, pkg: String) = viewModelScope.launch {
+        val guessed = c.emulatorSetups.guessed(platform, pkg, pkg, roms[platform].orEmpty())
+        save(guessed.copy(confirmed = true))
+    }
+
+    /** The guess is right. */
+    fun confirm(platform: String, pkg: String) = edit(platform, pkg) { it }
+
+    /** Forget the setup: the next launch guesses again. */
+    fun remove(platform: String, pkg: String) = viewModelScope.launch {
+        c.emulatorSetups.delete(platform, pkg)
+        locationInfo.remove(platform to pkg); detected.remove(platform to pkg)
+    }
+
+    /** A choice from the save-folder menu. */
+    fun setLocation(platform: String, pkg: String, layoutId: String, baseDir: String) = edit(platform, pkg) { s ->
+        if (s.layoutId == layoutId) s.copy(baseDir = baseDir)
+        else s.copy(layoutId = layoutId, baseDir = baseDir, enabledOptional = "")
+    }
+
+    /** A browsed folder; a per-ROM layout has no single folder, so it switches to one that has. */
+    fun setBaseDir(platform: String, pkg: String, dir: String) = edit(platform, pkg) { s ->
+        val layout = c.emulatorSetups.definitionOf(s)?.layoutForFolder(s.layoutId) ?: return@edit s
+        if (layout.id == s.layoutId) s.copy(baseDir = dir)
+        else s.copy(layoutId = layout.id, baseDir = dir, enabledOptional = "")
+    }
+
+    fun setOptional(platform: String, pkg: String, index: Int, on: Boolean) = edit(platform, pkg) { s ->
+        val set = if (on) s.enabledOptionalSet + index else s.enabledOptionalSet - index
+        s.copy(enabledOptional = set.sorted().joinToString(","))
+    }
+
+    /** Save definitions an app SaveSlots doesn't know could be set up as (any platform's "*" ones too). */
+    fun formatsFor(platform: String): List<Pair<String, String>> =
+        c.definitions.all().filter { it.supportsSystem(platform) }.map { it.id to it.name }
+
+    /**
+     * Add an app SaveSlots doesn't list for [platform] (a fork, a renamed build, another emulator):
+     * its saves like [definitionId]'s, or ("") picked per game in each game's menu.
+     */
+    fun addApp(platform: String, pkg: String, definitionId: String) = viewModelScope.launch {
+        val def = definitionId.takeIf { it.isNotEmpty() }?.let(c.definitions::get)
+        val s = if (def == null) EmulatorSetupEntity(platform, pkg, pkg, "", "", "", confirmed = true)
+            else c.emulatorSetups.guessed(platform, pkg, pkg, roms[platform].orEmpty(), def).copy(confirmed = true)
+        save(s)
+        message("Added ${apps.firstOrNull { it.packageName == pkg }?.label ?: pkg} for ${name(platform)}." +
+            if (def == null) " Pick each game's save files in its game menu (Start)." else " Check its save folder.")
+    }
+
+    private fun edit(platform: String, pkg: String, change: (EmulatorSetupEntity) -> EmulatorSetupEntity) =
+        viewModelScope.launch {
+            val s = c.emulatorSetups.get(platform, pkg) ?: return@launch
+            save(change(s).copy(confirmed = true))
+        }
+
+    private suspend fun save(s: EmulatorSetupEntity) {
+        runCatching { c.emulatorSetups.upsert(s) }.onFailure { Log.e(TAG, "Saving the emulator setup failed", it) }
+        locationInfo.remove(s.platform to s.packageName)   // recount saves where it looks now
+    }
+
+    fun clearMessage() = _state.update { it.copy(message = null) }
+
+    private fun message(text: String) = _state.update { it.copy(message = text) }
+
+    private companion object {
+        const val TAG = "SaveSlots"
+    }
+}
