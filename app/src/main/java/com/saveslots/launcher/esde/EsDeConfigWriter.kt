@@ -2,6 +2,7 @@ package com.saveslots.launcher.esde
 
 import android.content.ComponentName
 import com.saveslots.data.db.LauncherProfileEntity
+import com.saveslots.data.model.EmulatorDefinition
 import com.saveslots.launcher.LaunchContract
 import java.io.File
 
@@ -31,6 +32,8 @@ class EsDeConfigWriter {
         private val OUR_RULE = Regex("""(?s)[ \t]*<emulator name="SAVESLOTS">.*?</emulator>[ \t]*\r?\n?""")
         private const val BACKUP_SUFFIX = ".before-saveslots"
         private val WRITTEN_PROFILE = Regex("""%EXTRA_$EXTRA_PROFILE%=([^\s<]+)""")
+        private val COMMAND = Regex("""<command[^>]*>(.*?)</command>""", RegexOption.DOT_MATCHES_ALL)
+        private val OUR_EXTRA = Regex("""%EXTRA_($EXTRA_PROFILE|$EXTRA_ROM_PATH|$EXTRA_LAUNCHER)%=\S+""")
     }
 
     data class Result(val systemsFile: File, val systems: Int, val commands: Int, val backups: List<File>)
@@ -45,11 +48,33 @@ class EsDeConfigWriter {
         File(esdeDir, "custom_systems/es_systems.xml").readText().contains("%EXTRA_$EXTRA_LAUNCHER%")
     }.getOrDefault(false)
 
-    /** The profile ids SaveSlots' commands in [esdeDir]'s config name (e.g. "gbc/gambatte"). */
-    fun writtenProfileIds(esdeDir: File): Set<String> = runCatching {
-        WRITTEN_PROFILE.findAll(File(esdeDir, "custom_systems/es_systems.xml").readText())
-            .map { it.groupValues[1] }.toSet()
-    }.getOrDefault(emptySet())
+    /**
+     * The launch option ids SaveSlots' commands in [esdeDir]'s config name (e.g. "gbc/gambatte"),
+     * each with its command as written (XML unescaped).
+     */
+    fun writtenCommands(esdeDir: File): Map<String, String> = runCatching {
+        COMMAND.findAll(File(esdeDir, "custom_systems/es_systems.xml").readText()).mapNotNull { m ->
+            val cmd = unescape(m.groupValues[1])
+            WRITTEN_PROFILE.find(cmd)?.let { it.groupValues[1] to cmd }
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    /**
+     * Whether [written] (from [writtenCommands]) launches what [p] would. An id alone isn't
+     * enough: ids come from ES-DE's labels, so other installed apps or another ES-DE version can
+     * give the same id to a different emulator (e.g. a standalone app's id going to a RetroArch
+     * core). The same command once SaveSlots' own extras are left out (older writes had fewer of
+     * them), or else the same libretro core, none for both being a standalone app (a system the
+     * user customized keeps their own paths, so its command differs from ES-DE's bundled one).
+     */
+    fun sameLaunch(written: String, p: LauncherProfileEntity): Boolean {
+        fun norm(c: String) = c.replace(OUR_EXTRA, " ").trim().split(Regex("""\s+""")).joinToString(" ")
+        if (norm(written) == norm(esdeCommand(p))) return true
+        return EmulatorDefinition.coreId(written) == EmulatorDefinition.coreId(p.command)
+    }
+
+    private fun unescape(s: String) =
+        s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 
     fun write(esdeDir: File, catalog: EsDeCatalog, profiles: List<LauncherProfileEntity>): Result {
         val dir = File(esdeDir, "custom_systems").apply { mkdirs() }

@@ -69,7 +69,8 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
      * Replaces the database's setup and the portable settings with [root]'s config file.
      * Returns false (changing nothing) if there is none. A file from before the current
      * [VERSION] only brings its per-game tracking and settings: its emulator setup worked
-     * differently and is set up again.
+     * differently and is set up again, so the database's setup is left as it is (e.g. what a
+     * setup wizard interrupted after this step had already set up).
      */
     suspend fun restore(root: File): Boolean {
         val j = read(root) ?: return false
@@ -83,12 +84,14 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
         val tracking = j.optJSONArray("gameTracking").objects()
             .map { GameTrackingEntity(it.getString("gameKey"), it.getJSONObject("tracking").toString()) }
         db.withTransaction {
-            db.emulatorSetupDao().deleteAll()
-            setups.forEach { db.emulatorSetupDao().upsert(it) }
-            db.launcherProfileDao().deleteAll()
-            profiles.forEach { db.launcherProfileDao().upsert(it) }
-            db.launchRuleDao().deleteAll()
-            rules.forEach { db.launchRuleDao().upsert(it) }
+            if (current) {
+                db.emulatorSetupDao().deleteAll()
+                setups.forEach { db.emulatorSetupDao().upsert(it) }
+                db.launcherProfileDao().deleteAll()
+                profiles.forEach { db.launcherProfileDao().upsert(it) }
+                db.launchRuleDao().deleteAll()
+                rules.forEach { db.launchRuleDao().upsert(it) }
+            }
             db.saveSlotDao().deleteAllTracking()
             tracking.forEach { db.saveSlotDao().upsertTracking(it) }
         }

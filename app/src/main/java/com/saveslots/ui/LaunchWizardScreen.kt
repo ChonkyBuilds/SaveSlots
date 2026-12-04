@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -58,7 +59,9 @@ fun LaunchWizardScreen(vm: LaunchWizardViewModel, onDone: (LaunchTarget) -> Unit
             }
             return@Column
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // A fresh scroll position per step: each step's list starts at its top (the suggestion).
+        val listState = remember(s.step) { LazyListState() }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when (s.step) {
                 WizardStep.App -> appStep(s, vm, first)
                 WizardStep.System -> systemStep(s, vm, first)
@@ -112,7 +115,7 @@ private fun LazyListScope.savesStep(s: WizardUiState, vm: LaunchWizardViewModel,
             Text(
                 "SaveSlots doesn't know this app. Pick the folder it saves in: SaveSlots will keep the " +
                     "files named after each game (e.g. ${s.romName}.*) in your slots. Or pick each " +
-                    "game's save files yourself, in its game menu (Start).",
+                    "game's save files yourself: SaveSlots asks the first time the game is launched.",
                 style = MaterialTheme.typography.bodySmall, color = TextSecondary
             )
         }
@@ -123,7 +126,7 @@ private fun LazyListScope.savesStep(s: WizardUiState, vm: LaunchWizardViewModel,
         }
         item {
             WizardRow(title = (if (s.perGame) "● " else "○ ") + "I'll pick each game's save files",
-                subtitle = "In the game menu (Start), once the game has saved",
+                subtitle = "SaveSlots asks the first time the game is launched (or later, once it has saved)",
                 highlight = s.perGame, onClick = vm::choosePerGame)
         }
     } else {

@@ -141,7 +141,7 @@ private fun EmulatorCard(r: EmulatorRowUi, vm: EmulatorsViewModel, onChangeFolde
         when {
             r.definitionName == null -> Text(
                 "Game-specific saves: SaveSlots doesn't know where this app keeps saves, so you pick each " +
-                    "game's save files in its game menu (Start).",
+                    "game's save files the first time the game is launched (or in its game menu, Start).",
                 color = TextSecondary, style = MaterialTheme.typography.bodySmall
             )
             !r.setUp -> {
@@ -250,7 +250,7 @@ private fun AddEmulatorDialog(
                                     .focusRing().clickable { onAdd(p, app!!, "") }.padding(vertical = 8.dp)
                             ) {
                                 Text("I'll pick each game's save files", color = TextPrimary)
-                                Text("In the game menu (Start), once the game has saved", color = TextSecondary,
+                                Text("SaveSlots asks the first time the game is launched", color = TextSecondary,
                                     style = MaterialTheme.typography.bodySmall)
                             }
                         }

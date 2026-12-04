@@ -61,7 +61,7 @@ data class SaveSlotEntity(
 /**
  * How one emulator app keeps saves on one platform: SaveSlots' own setup, shared by every
  * launcher (Setup → Emulators). [definitionId] names the save definition, "" when SaveSlots
- * doesn't know the app: then each game's files are picked in its game menu. [savesLike] is the
+ * doesn't know the app: then each game's files are picked in the picker (NoSavesPrompt) or game menu. [savesLike] is the
  * package whose definition entry applies (the app's own, or for a fork the app it's a build of).
  * [confirmed]: the user has checked it; a setup made from SaveSlots' guess isn't.
  */

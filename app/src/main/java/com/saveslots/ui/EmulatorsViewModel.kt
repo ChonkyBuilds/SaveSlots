@@ -261,7 +261,7 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
             else c.emulatorSetups.guessed(platform, pkg, pkg, roms[platform].orEmpty(), def).copy(confirmed = true)
         save(s)
         message("Added ${apps.firstOrNull { it.packageName == pkg }?.label ?: pkg} for ${name(platform)}." +
-            if (def == null) " Pick each game's save files in its game menu (Start)." else " Check its save folder.")
+            if (def == null) " SaveSlots asks for each game's save files the first time the game is launched." else " Check its save folder.")
     }
 
     private fun edit(platform: String, pkg: String, change: (EmulatorSetupEntity) -> EmulatorSetupEntity) =

@@ -147,8 +147,8 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
         val (saves, attention) = when {
             setup == null && def != null -> "SaveSlots knows where ${def.name} keeps saves" to false
             setup == null -> "SaveSlots doesn't know where this app keeps saves: you pick each game's " +
-                "save files in its game menu (Start)" to false
-            def == null -> "Game-specific saves: pick each game's save files in its game menu (Start)" to true
+                "save files the first time the game is launched" to false
+            def == null -> "Game-specific saves: you pick each game's save files the first time the game is launched" to true
             else -> "Saves: ${describe(def, setup, system)}" +
                 (if (setup.confirmed) "" else "\nSaveSlots' guess: check it in Setup → Emulators") to !setup.confirmed
         }
@@ -171,7 +171,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A setup's save folder for display; a per-ROM one shows an example ROM's folder. */
     private fun describe(def: EmulatorDefinition, setup: EmulatorSetupEntity, system: String): String {
-        if (def.layout(setup.layoutId)?.isPerRom != true) return setup.baseDir
+        if (def.layout(setup.layoutId)?.isPerRom != true) return setup.baseDir.replace(EmulatorDefinition.CORE_VAR, "<core>")
         val example = roms[system]?.firstOrNull()?.let { runCatching { RomIdentity(it, system).expand(setup.baseDir) }.getOrNull() }
         return "next to each ROM" + (example?.let { ", e.g. $it" } ?: "")
     }
@@ -189,12 +189,14 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Saves [cand] as a launch option, and makes sure its app has an emulator setup for the system. */
+    private fun profileOf(cand: EmulatorCandidate) = LauncherProfileEntity(
+        id = cand.profileId, launcherId = MINE, platform = cand.system, label = cand.esdeLabel,
+        sourceLabel = cand.sourceLabel, command = cand.command,
+        targetComponent = cand.component.flattenToString(), matchKind = cand.match.name, savesLike = cand.savesLike
+    )
+
     private suspend fun enable(cand: EmulatorCandidate) {
-        c.launcherProfiles.upsert(LauncherProfileEntity(
-            id = cand.profileId, launcherId = MINE, platform = cand.system, label = cand.esdeLabel,
-            sourceLabel = cand.sourceLabel, command = cand.command,
-            targetComponent = cand.component.flattenToString(), matchKind = cand.match.name, savesLike = cand.savesLike
-        ))
+        c.launcherProfiles.upsert(profileOf(cand))
         c.emulatorSetups.ensure(cand.system, cand.component.packageName, cand.savesLike, roms[cand.system].orEmpty())
     }
 
@@ -221,19 +223,22 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
         state.first { !it.loading }
         if (catalog == null) return@launch
         val existing = mine().map { it.id }.toSet()
-        val missing = c.esde.writtenProfileIds() - existing
+        val written = c.esde.writtenCommands()
+        val missing = written.keys - existing
         if (missing.isEmpty()) return@launch
         val all = candidates.values.flatten()
         val unknown = mutableListOf<String>()
         for (id in missing) {
-            val cand = all.firstOrNull { it.profileId == id }
+            // Same id and the same command: the same emulator (see EsDeConfigWriter.sameLaunch).
+            val cand = all.firstOrNull { it.profileId == id && c.esde.configWriter.sameLaunch(written.getValue(id), profileOf(it)) }
             if (cand == null) { unknown += id; continue }
             enable(cand)
         }
         rebuild()
         if (unknown.isNotEmpty()) message(
-            "ES-DE's configuration also names ${unknown.joinToString()}, but that emulator isn't installed " +
-                "or has no games here. Add it again with \"Add another app\" if you still use it."
+            "ES-DE's configuration also names ${unknown.joinToString()}, but SaveSlots can't find that emulator " +
+                "here (not installed, no games, or ES-DE now launches it differently). Tick it again below, " +
+                "or add it with \"Add another app\", if you still use it."
         )
     }
 

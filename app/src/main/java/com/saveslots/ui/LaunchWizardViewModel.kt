@@ -83,12 +83,13 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
             val names = withContext(Dispatchers.IO) {
                 runCatching { c.esdeCatalog.systems.associate { it.name to it.fullName } }.getOrDefault(emptyMap())
             }
-            val guess = guessSystem(rom, known)
+            // ES-DE's own system names count too (a user's custom systems).
+            val guess = guessSystem(rom, known + names.keys)
             _state.update {
                 it.copy(
                     loading = false, romName = rom.nameWithoutExtension, romFolder = rom.parent.orEmpty(),
-                    apps = apps, systems = (known + guess).sorted(), system = guess, wholeFolder = wholeFolder,
-                    systemNames = (known + guess).associateWith { p -> names[p] ?: Platforms.displayName(p) }
+                    apps = apps, systems = (known + listOfNotNull(guess)).sorted(), system = guess, wholeFolder = wholeFolder,
+                    systemNames = (known + listOfNotNull(guess)).associateWith { p -> names[p] ?: Platforms.displayName(p) }
                 )
             }
         }
@@ -216,7 +217,7 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun summary(s: EmulatorSetupEntity): String = when {
-        !s.hasDefinition -> "each game's save files are picked in its game menu (Start)"
+        !s.hasDefinition -> "each game's save files are picked the first time the game is launched"
         else -> "saves in ${s.baseDir.ifEmpty { "the game's folder" }}"
     }
 
@@ -238,10 +239,11 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
         }.sortedWith(compareBy<WizardApp> { it.definitionId == null }.thenBy { it.label.lowercase() })
     }
 
-    private fun guessSystem(rom: File, known: Set<String>): String {
+    /** The platform the ROM's folder or extension names, or null (no suggestion): any folder name isn't a platform. */
+    private fun guessSystem(rom: File, known: Set<String>): String? {
         val folder = rom.parentFile?.name?.lowercase().orEmpty()
         if (folder in known) return folder
-        return EXTENSION_SYSTEMS[rom.extension.lowercase()] ?: folder.ifEmpty { "other" }
+        return EXTENSION_SYSTEMS[rom.extension.lowercase()]
     }
 
     private companion object {

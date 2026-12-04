@@ -25,7 +25,7 @@ class EsDeIntegration(
     override val name = "ES-DE"
 
     private val metadataReader = EsDeMetadataReader { esdeDir().path }
-    private val configWriter = EsDeConfigWriter()
+    val configWriter = EsDeConfigWriter()
 
     override suspend fun metadata(rom: File, system: String): GameInfo? = metadataReader.find(rom, system)
 
@@ -79,7 +79,7 @@ class EsDeIntegration(
     suspend fun configIsCurrent() = withContext(Dispatchers.IO) { configWriter.isCurrent(esdeDir()) }
 
     /** Profile ids in the config SaveSlots wrote into the ES-DE folder (empty if none). */
-    suspend fun writtenProfileIds() = withContext(Dispatchers.IO) { configWriter.writtenProfileIds(esdeDir()) }
+    suspend fun writtenCommands() = withContext(Dispatchers.IO) { configWriter.writtenCommands(esdeDir()) }
 
     suspend fun esdeDir() = File(settings.get(KEY_DIR, DEFAULT_DIR))
     suspend fun romDir() = File(settings.get(KEY_ROM_DIR, DEFAULT_ROM_DIR))

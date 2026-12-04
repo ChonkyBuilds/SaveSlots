@@ -15,6 +15,7 @@ import com.saveslots.data.model.CustomEntry
 import com.saveslots.data.model.GameInfo
 import com.saveslots.data.model.GameTracking
 import com.saveslots.data.model.LaunchRequest
+import com.saveslots.data.model.Platforms
 import com.saveslots.data.model.SlotSort
 import com.saveslots.data.model.SortKey
 import com.saveslots.domain.CaptureMismatchException
@@ -562,7 +563,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         val t = target ?: return null
         if (entries().isNotEmpty()) return null
         val reason = if (strategy == null)
-            "SaveSlots doesn't know where ${t.appLabel} keeps ${t.platform} saves, so each game's save files are " +
+            "SaveSlots doesn't know where ${t.appLabel} keeps ${Platforms.displayName(t.platform)} saves, so each game's save files are " +
                 "picked once, here. Pick the file or folder the game saves to (it appears after the game first saves)."
         else "Nothing is ticked in this game's menu, so slots would hold no files. Pick the file or folder the game saves to."
         return NoSavesUi(reason, withContext(Dispatchers.IO) { suggestions(r) }, onLoad)

@@ -49,6 +49,8 @@ fun SetupWizard(hasStoragePermission: Boolean, onGrantStorage: () -> Unit, onExi
     }
     var message by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     val host = object : SetupHost {
+        override val canOpenEmulators = false   // the wizard has its own emulators step
+        override fun openEmulators() {}
         override fun pickFolder(onPicked: (path: String) -> Unit) {
             onFolderPicked = onPicked
             folderPicker.launch(null)

@@ -55,10 +55,12 @@ interface SetupHost {
 
     /**
      * Whether [openEmulators] works here: setup has the Emulators page, the setup wizard doesn't
-     * (it has its own emulators step, before the launchers).
+     * (it has its own emulators step, before the launchers). Deliberately without a default:
+     * Kotlin 2.0.21 left a default property getter out of the wizard's anonymous implementation
+     * (AbstractMethodError at runtime), so every host states both.
      */
-    val canOpenEmulators: Boolean get() = false
+    val canOpenEmulators: Boolean
 
     /** Opens Setup → Emulators (where each emulator keeps its saves), if [canOpenEmulators]. */
-    fun openEmulators() {}
+    fun openEmulators()
 }
