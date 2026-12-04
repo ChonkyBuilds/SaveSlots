@@ -109,7 +109,7 @@ class EsDeSetup : LauncherSetup {
                 }
                 s.problem != null -> Banner(s.problem!!)
                 else -> Text(
-                    "Found games for ${s.systems.size} system${if (s.systems.size == 1) "" else "s"} with an emulator SaveSlots can use.",
+                    "Found games for ${s.systems.size} system${if (s.systems.size == 1) "" else "s"} with an emulator installed.",
                     color = ActiveGreen, style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -189,7 +189,7 @@ private fun EsDeSetupPage(
                     )
                 }
                 items(system.options, key = { it.profileId }) { option ->
-                    OptionCard(option, vm)
+                    OptionCard(option, vm, onOpenEmulators = if (host.canOpenEmulators) host::openEmulators else null)
                 }
             }
             item {
@@ -226,8 +226,12 @@ private fun EsDeSetupPage(
     }
 }
 
+/**
+ * One emulator: ticking it offers it in ES-DE. Its saves line comes from the emulator setup;
+ * [onOpenEmulators] (setup, not the wizard) makes it a link to the Emulators page.
+ */
 @Composable
-private fun OptionCard(o: OptionUi, vm: EsDeSetupViewModel) {
+private fun OptionCard(o: OptionUi, vm: EsDeSetupViewModel, onOpenEmulators: (() -> Unit)?) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -256,9 +260,23 @@ private fun OptionCard(o: OptionUi, vm: EsDeSetupViewModel) {
                     Text("Profile ID for other launchers: ${o.profileId}", color = TextSecondary,
                         style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 }
-                Text(o.saves, color = if (o.savesAttention) AccentGold else TextSecondary,
-                    style = MaterialTheme.typography.bodySmall)
+                if (onOpenEmulators == null || !o.enabled) {
+                    Text(o.saves, color = if (o.savesAttention) AccentGold else TextSecondary,
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 o.detected?.let { Text(it, color = AccentCyan, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        if (onOpenEmulators != null && o.enabled) {
+            // A focus stop of its own: A on it opens the Emulators page.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().focusRing().clickable(onClick = onOpenEmulators).padding(4.dp)
+            ) {
+                Text(o.saves,
+                    color = if (o.savesAttention) AccentGold else TextSecondary,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Text("Emulators ›", color = AccentCyan, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

@@ -54,8 +54,11 @@ interface SetupHost {
     fun showMessage(text: String, onDismiss: () -> Unit = {})
 
     /**
-     * Opens Setup → Emulators (where each emulator keeps its saves), if this host has it; the
-     * setup wizard doesn't (it has its own emulators step).
+     * Whether [openEmulators] works here: setup has the Emulators page, the setup wizard doesn't
+     * (it has its own emulators step, before the launchers).
      */
+    val canOpenEmulators: Boolean get() = false
+
+    /** Opens Setup → Emulators (where each emulator keeps its saves), if [canOpenEmulators]. */
     fun openEmulators() {}
 }

@@ -75,6 +75,7 @@ fun SetupScreen(vm: SetupViewModel, onBack: (() -> Unit)?) {
     val host = object : SetupHost {
         override fun pickFolder(onPicked: (path: String) -> Unit) = pickFolder(onPicked)
         override fun showMessage(text: String, onDismiss: () -> Unit) { afterMessage = onDismiss; vm.message(text) }
+        override val canOpenEmulators get() = true
         override fun openEmulators() { page = EMULATORS }
     }
     val emulatorsVm: EmulatorsViewModel = viewModel()
