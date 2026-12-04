@@ -188,7 +188,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Saves [cand] as a launch option, and makes sure its app has an emulator setup for the system. */
     private fun profileOf(cand: EmulatorCandidate) = LauncherProfileEntity(
-        id = cand.profileId, launcherId = MINE, platform = cand.system, label = cand.esdeLabel,
+        id = cand.profileId, launcherId = MINE, platform = cand.system,
         sourceLabel = cand.sourceLabel, command = cand.command,
         targetComponent = cand.component.flattenToString(), matchKind = cand.match.name, savesLike = cand.savesLike
     )
@@ -209,35 +209,6 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
         enable(cand)
         _state.update { it.copy(needsWrite = true) }
         message("Added ${cand.appLabel} to ${sys.fullName} as ${cand.esdeLabel} (${cand.match.name.lowercase()} match).")
-    }
-
-    /**
-     * Setup wizard: every emulator SaveSlots' config in the ES-DE folder already names (e.g. from
-     * before reinstalling) is enabled again, unless it's there already (restored from SaveSlots'
-     * config file). Their emulator setups, if new, are SaveSlots' guess, marked to be checked.
-     * Waits for ES-DE to be read.
-     */
-    fun adoptWritten() = viewModelScope.launch {
-        state.first { !it.loading }
-        if (catalog == null) return@launch
-        val existing = mine().map { it.id }.toSet()
-        val written = c.esde.writtenCommands()
-        val missing = written.keys - existing
-        if (missing.isEmpty()) return@launch
-        val all = candidates.values.flatten()
-        val unknown = mutableListOf<String>()
-        for (id in missing) {
-            // Same id and the same command: the same emulator (see EsDeConfigWriter.sameLaunch).
-            val cand = all.firstOrNull { it.profileId == id && c.esde.configWriter.sameLaunch(written.getValue(id), profileOf(it)) }
-            if (cand == null) { unknown += id; continue }
-            enable(cand)
-        }
-        rebuild()
-        if (unknown.isNotEmpty()) message(
-            "ES-DE's configuration also names ${unknown.joinToString()}, but SaveSlots can't find that emulator " +
-                "here (not installed, no games, or ES-DE now launches it differently). Tick it again below, " +
-                "or add it with \"Add another app\", if you still use it."
-        )
     }
 
     /** Count how many of the system's ROMs already have a save where [setup] looks. */
@@ -287,13 +258,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun writeConfig(takeMessage: Boolean = false, onWritten: ((String) -> Unit)? = null) = viewModelScope.launch {
         if (catalog == null) return@launch   // ES-DE couldn't be read; the page shows why
-        val result = runCatching {
-            // Labels follow the current naming (EsDeConfigWriter.labels).
-            val profiles = c.launcherProfiles.allNow()
-            val labels = EsDeConfigWriter.labels(profiles.filter { it.launcherId == MINE })
-            val current = profiles.map { p -> labels[p.id]?.takeIf { it != p.label }?.let { p.copy(label = it).also { c.launcherProfiles.upsert(it) } } ?: p }
-            c.esde.config.write(current)
-        }.getOrElse { e ->
+        val result = runCatching { c.esde.config.write(c.launcherProfiles.allNow()) }.getOrElse { e ->
             Log.e(TAG, "Writing ES-DE config failed", e)
             return@launch message("Could not write ES-DE configuration: ${e.message}")
         }

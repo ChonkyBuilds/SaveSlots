@@ -112,10 +112,10 @@ interface EmulatorSetupDao {
 @Dao
 interface LauncherProfileDao {
 
-    @Query("SELECT * FROM launcher_profiles ORDER BY platform, label")
+    @Query("SELECT * FROM launcher_profiles ORDER BY platform, id")
     fun all(): Flow<List<LauncherProfileEntity>>
 
-    @Query("SELECT * FROM launcher_profiles ORDER BY platform, label")
+    @Query("SELECT * FROM launcher_profiles ORDER BY platform, id")
     suspend fun allNow(): List<LauncherProfileEntity>
 
     @Query("SELECT * FROM launcher_profiles WHERE id = :id")

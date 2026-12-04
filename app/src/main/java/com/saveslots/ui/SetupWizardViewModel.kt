@@ -8,7 +8,6 @@ import androidx.lifecycle.viewModelScope
 import com.saveslots.SaveSlotsApp
 import com.saveslots.data.repository.ConfigStore
 import com.saveslots.data.repository.SlotStore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -103,7 +102,6 @@ class SetupWizardViewModel(app: Application) : AndroidViewModel(app) {
                 val dir = File(root)
                 if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Can't create $root.")
                 if (!dir.canWrite()) throw IOException("Can't write to $root.")
-                c.slotStore.lock.withLock { SlotStore.adoptLooseSlots(dir) }
                 if (!c.emulatorLauncher.canDetectRunning(c))
                     runCatching { EmulatorLauncher.writeGrantScript(dir, c.packageName) }
                         .onFailure { Log.e(TAG, "Writing the grant script failed", it) }

@@ -46,7 +46,7 @@ app/src/main/
 │   │   ├── model/                   # EmulatorDefinition (apps, save layouts), Platforms (names), LaunchRequest, GameInfo
 │   │   ├── preferences/AppPreferences.kt   # DataStore: root and slot dirs, launch delay, sort, setup flags, launcher settings
 │   │   └── repository/
-│   │       ├── SlotStore.kt         # Slot folder (source of truth) + DB index, sync, migration
+│   │       ├── SlotStore.kt         # Slot folder (source of truth) + DB index, sync, folder changes
 │   │       ├── EmulatorSetups.kt    # Per platform + app: where saves are (guess, ensure, → SaveStrategy)
 │   │       └── ConfigStore.kt       # {root}/config/saveslots.json: the setup, saved/restored
 │   ├── launcher/                    # Launcher support (docs/LAUNCHERS.md: the integration contract)
@@ -117,16 +117,12 @@ app/src/main/
   The DB + DataStore are the working copy: once setup is done, `SaveSlotsApp` writes the config 1 s
   after any change (never before: an empty fresh DB must not overwrite it). Uninstalling wipes the
   DB and DataStore, so the `setup_done` flag (DataStore) is gone and the wizard always runs after
-  an install (`allowBackup="false"`, so Android's backup can't bring the flag back); an upgrade
-  from before the wizard has settings and is marked done. Wizard: permissions → root (confirming
+  an install (`allowBackup="false"`, so Android's backup can't bring the flag back). Wizard: permissions → root (confirming
   restores its config unless the DB already holds it) → "copy your saves folder here" if the slot
   folder is empty → emulators (`EmulatorsPage`) → launchers, each via `LauncherSetup.Wizard`
   (default: its page + Done). ES-DE's wizard asks for its and the ROMs folders, then shows its page
-  with every launch option its `es_systems.xml` still names re-enabled if the config didn't
-  restore it (`EsDeSetupViewModel.adoptWritten`, setup guessed and marked "check it"), and
-  finishes on Write. Setup → "Run the setup wizard again" re-runs it (`setup_rerun`: B on the first
-  step closes it). `AppPreferences.SETUP_VERSION` (2) forces the wizard once after an update that
-  changed the setup's shape (`checkSetupVersion`).
+  (launch options as the config restored them) and finishes on Write. Setup → "Run the setup
+  wizard again" re-runs it (`setup_rerun`: B on the first step closes it).
 - **Setup page**: General (slot folder, launch delay), Emulators, Controller, Launcher
   integrations: one row per registered integration (its `LauncherSetup.status()`) plus Other
   launchers; each opens a page inside SetupScreen (`page`, B returns). **Emulators**
@@ -164,7 +160,7 @@ app/src/main/
   live status. Added items may not overlap another entry (incl. pattern matches) or the slot
   folder. **Untracked items are left alone**: each slot's `save/.entries` lists the entry keys it
   holds; a load writes only held entries; a save keeps the slot's copy of held-but-untracked
-  entries. A slot without `.entries` (older) holds the entry folders it has; a never-saved slot
+  entries. A slot without `.entries` (made by hand) holds the entry folders it has; a never-saved slot
   holds everything (empty → fresh start). Entry keys: definition index ("0", "1", …, hashed
   exactly as before) or `c` + SHA-1 of the added path.
 - **Save info** (`domain/saveinfo`): the slot list shows what a slot's save says (player, play
@@ -199,7 +195,7 @@ app/src/main/
   per device (`games.activeSlotId`, DB only) together with `activeHash`, what that slot held when this
   device last stored/loaded it, since a synced slot folder can change the slot on another device:
   live = slot → nothing; slot unchanged since → capture into it (an active slot with content but no
-`activeHash`, e.g. from before DB v3, counts as changed: unknown history is never overwritten); slot changed elsewhere but live
+  `activeHash` counts as changed: unknown history is never overwritten); slot changed elsewhere but live
   unchanged → nothing (the slot is newer); both changed → live goes into a new "<name> (this device,
   …)" slot. No active slot → a slot with identical content becomes active, else a new "Recovered"
   slot ("Default save" for a game with no slots). The capture runs when the picker opens
@@ -243,16 +239,10 @@ The folder is the source of truth; the DB is an index `SlotStore.sync` rebuilds 
 picker opens: slot folders → rows (one without slot.json is adopted), rows without a folder are
 dropped (and stop being active), and a slot whose files are newer than its slot.json is rehashed
 (changed outside the app). Slot ids are random 63-bit numbers so devices sharing the folder never
-reuse one; a folder named by an old counter id (≤ 10⁹), a non-number, or another game's id gets a
-new random id and is renamed (the active slot follows). Nothing device-specific is in the folder:
-an old `game.json` (active slot) is deleted on sync.
+reuse one; a folder named by a non-number or another game's id gets a new random id and is
+renamed. Nothing device-specific is in the folder.
 Every change writes the folder first, then the DB. If the root can't be used, the picker shows an
-error and changes nothing. The old private layout (`filesDir/games/{gameKey}/slots/{id}/...`) is
-moved over once, then deleted. `SlotStore.lock` serializes all slot file work.
-
-Slots lying directly in the SaveSlots folder (from when slots had a folder setting of their own) (`{system}/{rom}/{slot}` outside `saves`, `config`, `emulators`) are moved into `saves` by
-renaming, merged down to single slots (`SlotStore.adoptLooseSlots`: at app start, before slot work,
-and when the wizard confirms a folder).
+error and changes nothing. `SlotStore.lock` serializes all slot file work.
 
 Changing folders in setup. ES-DE, ROMs and each emulator's save folder say where *other* apps keep
 data: changing them only changes where SaveSlots looks (nothing is moved). The ES-DE config lives in
@@ -266,14 +256,15 @@ makes a slot with identical content active, else stores a "Recovered" slot, so n
 overwritten. An open picker re-syncs when the folder changes.
 
 ### Database
-Room, version 7 (rebuilt at 7: older migrations dropped, the app is unreleased). Write a real
-`Migration` for schema changes from now on: `fallbackToDestructiveMigration()` is still set for
-missing ones, but it wipes the setup and each device's active slots (slots themselves are
-rebuilt from the slot folder; the setup comes back from the config file only via the wizard).
+Room, version 1. Unreleased: schema changes just rebuild the DB (`fallbackToDestructiveMigration()`,
+which wipes the setup and each device's active slots; slots are rebuilt from the slot folder, the
+setup comes back from the config file via the wizard), and old formats need no support. From the
+first release on, write a real `Migration` for every schema change.
 `games(gameKey, activeSlotId, activeHash)`, `save_slots(id, gameKey, slotName, createdAt, lastModifiedAt, contentHash)`,
-`game_tracking`, `emulator_setups(platform, packageName, …)`, `launcher_profiles(id, launcherId, platform, …)`,
+`game_tracking`, `emulator_setups(platform, packageName, …)`, `launcher_profiles(id, launcherId, platform, sourceLabel, …)` (the launcher names it: ES-DE's label is
+computed at write time),
 `launch_rules(key, platform, targetComponent, appLabel)` — see `SaveSlotEntity.kt`. The config file
-is format 2 (`ConfigStore.VERSION`); a format 1 file restores only per-game tracking and settings.
+is format 1 (`ConfigStore.VERSION`); a file in another format isn't read.
 
 ### ES-DE integration
 `EsDeConfigWriter` writes `ES-DE/custom_systems/es_find_rules.xml` (emulator `SAVESLOTS` →
@@ -313,8 +304,7 @@ Facts verified on device:
 `MainActivity` routes every key through `GamepadDispatcher` in the pre-IME stage. Logical buttons
 are named by label (A = confirm, B = back); `ButtonMapping` holds the keycode of every button
 (A/B/X/Y, D-pad, L/R, Start/Select; standard Android codes by default, changed by the setup wizard —
-face buttons only or all — and stored in DataStore as `A=96,B=97,…`; the old `a,b,x,y` form still
-parses). With no `PadHandler`, remapped directions and A are translated to the DPAD codes Compose
+face buttons only or all — and stored in DataStore as `A=96,B=97,…`). With no `PadHandler`, remapped directions and A are translated to the DPAD codes Compose
 focus navigation understands. Hint glyphs draw L/R as bumpers (a circle would read as L3/R3). B is always
 system back, so overlays close via `BackHandler`. A key not consumed pre-IME arrives again at
 `Activity.dispatchKeyEvent`; the dispatcher ignores that second delivery, matching events by content

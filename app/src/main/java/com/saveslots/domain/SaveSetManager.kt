@@ -111,8 +111,8 @@ class SaveSetManager {
     /**
      * The [entries] a slot's stored copy speaks for; a load leaves the others alone. A slot
      * records them in [ENTRIES_FILE] when saved. A slot never saved (no save folder) holds
-     * everything, all empty: loading it starts the game fresh. A slot saved before the record
-     * existed holds the entries it has a folder for.
+     * everything, all empty: loading it starts the game fresh. A slot without the record (made
+     * by hand) holds the entries it has a folder for.
      */
     fun held(entries: List<LiveEntry>, saveDir: File): List<LiveEntry> {
         if (!saveDir.exists()) return entries
@@ -120,7 +120,7 @@ class SaveSetManager {
         return entries.filter { it.key in keys }
     }
 
-    /** Recorded keys; for a slot saved before they were recorded, its entry folders. */
+    /** Recorded keys; for a slot without the record, its entry folders. */
     private fun heldKeys(saveDir: File): Set<String> =
         File(saveDir, ENTRIES_FILE).takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.toSet()
             ?: saveDir.listFiles { f -> f.isDirectory }.orEmpty().map { it.name }.toSet()

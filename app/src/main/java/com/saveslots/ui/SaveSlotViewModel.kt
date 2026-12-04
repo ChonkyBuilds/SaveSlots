@@ -197,15 +197,13 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Move old private data into the slot folder (once), then update the database from this
-     * game's folder. False (error shown) if the folder can't be used.
+     * Update the database from this game's slot folder. False (error shown) if the folder can't be used.
      */
     private suspend fun syncFromFolder(): Boolean {
         val r = rom!!
         return runCatching {
             withContext(Dispatchers.IO) {
                 syncLock.withLock {
-                    repo.migrateFrom(File(getApplication<Application>().filesDir, "games"))
                     val entries = saveSets.resolve(strategy, r, repo.tracking(r.gameKey))
                     repo.sync(r.gameKey) { saveDir -> saveSets.hashStored(entries, saveDir) }
                 }
@@ -327,9 +325,9 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
                     return active.id to live
                 }
                 // Unchanged since this device last stored/loaded it. Includes an empty slot loaded
-                // here and still empty (both null). A slot with content but no record (activeHash
-                // predates DB v3) is NOT assumed unchanged: it may hold another device's newer save,
-                // so it falls through to the conflict case and nothing is overwritten.
+                // here and still empty (both null). A slot with content but no record isn't
+                // assumed unchanged: it may hold another device's newer save, so it falls through
+                // to the conflict case and nothing is overwritten.
                 active.contentHash == then ->
                     return active.id to captureInto(entries, active.id)
                 live == then -> {

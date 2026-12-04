@@ -92,7 +92,6 @@ data class LauncherProfileEntity(
     @PrimaryKey val id: String,
     val launcherId: String,
     val platform: String,
-    val label: String,               // its name in the launcher, e.g. "SaveSlots: DraStic (Standalone)"
     val sourceLabel: String,         // what it was derived from, e.g. "DraStic (Standalone)"
     val command: String,             // the launcher's command for the real emulator, unmodified
     val targetComponent: String,     // flattened ComponentName of the real emulator activity

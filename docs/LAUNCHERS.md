@@ -112,9 +112,8 @@ Where they appear:
   goes back. A wizard with several screens handles B itself on the later ones (`BackHandler`;
   yours takes precedence while composed).
 - Override `Wizard` when first-time setup differs from editing settings. The ES-DE one asks for
-  ES-DE's folders first, then shows its page with what an earlier install left behind already
-  ticked (its old `es_systems.xml` entries), and finishes on "Write ES-DE configuration". A wizard
-  should reuse what it finds (the launcher's config, your settings restored from SaveSlots' config
+  ES-DE's folders first, then shows its page and finishes on "Write ES-DE configuration". A wizard
+  should reuse what it finds (your settings and launch options restored from SaveSlots' config
   file) rather than ask again.
 - `SetupHost` lends the system folder picker (`pickFolder`), setup's message dialog
   (`showMessage(text, onDismiss)`, e.g. to finish once the user has read what was written) and

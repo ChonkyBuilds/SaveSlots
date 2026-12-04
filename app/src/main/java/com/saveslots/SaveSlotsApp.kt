@@ -27,7 +27,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 class SaveSlotsApp : Application() {
@@ -37,7 +36,7 @@ class SaveSlotsApp : Application() {
 
     val database by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "saveslots.db")
-            .fallbackToDestructiveMigration()   // pre-release: schema changes rebuild the DB
+            .fallbackToDestructiveMigration()   // pre-release: schema changes rebuild the DB (see AppDatabase)
             .build()
     }
 
@@ -79,25 +78,15 @@ class SaveSlotsApp : Application() {
     @Volatile var rootDir = File(AppPreferences.DEFAULT_ROOT_DIR)
         private set
 
-    /**
-     * Whether setup is done (false: the setup wizard shows); null until known. A setup made by a
-     * SaveSlots whose setup worked differently ([AppPreferences.SETUP_VERSION]) counts as not done.
-     */
+    /** Whether setup is done (false: the setup wizard shows); null until known. */
     val setupDone: StateFlow<Boolean?> by lazy {
-        flow {
-            prefs.checkSetupVersion()
-            emitAll(prefs.setupDone)
-        }.stateIn(appScope, SharingStarted.Eagerly, null)
+        prefs.setupDone.stateIn(appScope, SharingStarted.Eagerly, null)
     }
 
     override fun onCreate() {
         super.onCreate()
         prefs.rootDir.onEach { rootDir = File(it); definitions.invalidate() }.launchIn(appScope)
-        // Slots still lying directly in the SaveSlots folder (it used to be the slot folder) move
-        // into its saves folder; SlotStore also does this before any slot work.
         appScope.launch {
-            runCatching { slotStore.lock.withLock { SlotStore.adoptLooseSlots(File(prefs.rootDir.first())) } }
-                .onFailure { Log.e(TAG, "Moving loose slots failed", it) }
             // The script that turns on the running-emulator check, ready in the SaveSlots folder.
             if (setupDone.filterNotNull().first() && !emulatorLauncher.canDetectRunning(this@SaveSlotsApp))
                 runCatching { EmulatorLauncher.writeGrantScript(File(prefs.rootDir.first()), packageName) }

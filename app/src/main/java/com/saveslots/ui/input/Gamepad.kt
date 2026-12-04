@@ -58,13 +58,9 @@ data class ButtonMapping(val codes: Map<PadButton, Int>) {
         )
         val DEFAULT = ButtonMapping(DEFAULT_CODES)
 
-        /** "A=96,B=97,…"; the old format "a,b,x,y" (face buttons only) is still read. */
+        /** "A=96,B=97,…" ([serialize]); buttons it doesn't name keep their default. */
         fun parse(s: String?): ButtonMapping {
             if (s.isNullOrBlank()) return DEFAULT
-            if ('=' !in s) {
-                val face = s.split(',').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 4 } ?: return DEFAULT
-                return DEFAULT.with(FACE.zip(face).toMap())
-            }
             val parsed = s.split(',').mapNotNull { entry ->
                 val (name, code) = entry.split('=').takeIf { it.size == 2 } ?: return@mapNotNull null
                 val button = MAPPABLE.firstOrNull { it.name == name } ?: return@mapNotNull null

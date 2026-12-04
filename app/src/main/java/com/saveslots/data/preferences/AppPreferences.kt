@@ -9,7 +9,6 @@ import com.saveslots.launcher.LauncherSettings
 import com.saveslots.ui.input.ButtonMapping
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 
@@ -28,11 +27,6 @@ class AppPreferences(private val context: Context) {
         /** Device-only (never in the config file): a fresh install has neither, so the wizard runs. */
         private val KEY_SETUP_DONE = booleanPreferencesKey("setup_done")
         private val KEY_SETUP_RERUN = booleanPreferencesKey("setup_rerun")
-        /** Which [SETUP_VERSION] the setup was made with. Device-only. */
-        private val KEY_SETUP_VERSION = intPreferencesKey("setup_version")
-
-        /** 2: emulator setups per platform + app, separate from launchers' profiles. */
-        const val SETUP_VERSION = 2
 
         /**
          * Settings that belong to the user's setup and go into SaveSlots/config (see ConfigStore),
@@ -88,19 +82,6 @@ class AppPreferences(private val context: Context) {
         read = { key, default -> context.dataStore.data.map { it[stringPreferencesKey("$LAUNCHER_PREFIX$id.$key")] ?: default } },
         write = { key, value -> context.dataStore.edit { it[stringPreferencesKey("$LAUNCHER_PREFIX$id.$key")] = value } }
     )
-
-    /**
-     * A setup made by a SaveSlots whose setup worked differently (an older [SETUP_VERSION]) can't
-     * be used as it is: the setup wizard runs again (it restores what it can from the config file).
-     */
-    suspend fun checkSetupVersion() {
-        if (context.dataStore.data.first()[KEY_SETUP_VERSION] == SETUP_VERSION) return
-        context.dataStore.edit {
-            if (it[KEY_SETUP_DONE] == true) it[KEY_SETUP_DONE] = false
-            it[KEY_SETUP_RERUN] = false
-            it[KEY_SETUP_VERSION] = SETUP_VERSION
-        }
-    }
 
     suspend fun setSetupDone(done: Boolean, rerun: Boolean = false) = context.dataStore.edit {
         it[KEY_SETUP_DONE] = done

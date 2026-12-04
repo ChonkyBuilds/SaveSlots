@@ -66,11 +66,7 @@ class EsDeSetup : LauncherSetup {
         EsDeSetupPage(vm, host, modifier)
     }
 
-    /**
-     * Two screens: the ES-DE and ROMs folders, then the emulators. Emulators SaveSlots' config file
-     * didn't restore but ES-DE's config still names (from before reinstalling) start ticked
-     * ([EsDeSetupViewModel.adoptWritten]). Writing the config finishes the step.
-     */
+    /** Two screens: the ES-DE and ROMs folders, then the emulators. Writing the config finishes the step. */
     @Composable
     override fun Wizard(host: SetupHost, modifier: Modifier, onDone: () -> Unit) {
         val vm: EsDeSetupViewModel = viewModel()
@@ -115,7 +111,7 @@ class EsDeSetup : LauncherSetup {
             }
             Spacer(Modifier.weight(1f))
             Button(
-                onClick = { emulators = true; vm.adoptWritten() },
+                onClick = { emulators = true },
                 enabled = ready,
                 modifier = Modifier.fillMaxWidth().focusRequester(next).focusRing(CircleShape)
             ) { Text("Continue") }

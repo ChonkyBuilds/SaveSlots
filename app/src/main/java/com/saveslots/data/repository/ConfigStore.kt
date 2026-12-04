@@ -1,5 +1,6 @@
 package com.saveslots.data.repository
 
+import android.util.Log
 import androidx.room.withTransaction
 import com.saveslots.data.db.AppDatabase
 import com.saveslots.data.db.GameTrackingEntity
@@ -31,11 +32,10 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
 
     fun summary(root: File): Summary? {
         val j = read(root) ?: return null
-        val current = j.optInt("version") >= VERSION
         return Summary(
-            savedAt = j.optLong("savedAt"),
-            emulatorSetups = if (current) j.optJSONArray("emulatorSetups")?.length() ?: 0 else 0,
-            launchRules = if (current) j.optJSONArray("launchRules")?.length() ?: 0 else 0
+            savedAt = j.getLong("savedAt"),
+            emulatorSetups = j.getJSONArray("emulatorSetups").length(),
+            launchRules = j.getJSONArray("launchRules").length()
         )
     }
 
@@ -67,40 +67,44 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
 
     /**
      * Replaces the database's setup and the portable settings with [root]'s config file.
-     * Returns false (changing nothing) if there is none. A file from before the current
-     * [VERSION] only brings its per-game tracking and settings: its emulator setup worked
-     * differently and is set up again, so the database's setup is left as it is (e.g. what a
-     * setup wizard interrupted after this step had already set up).
+     * Returns false (changing nothing) if there is none, or it can't be read.
      */
     suspend fun restore(root: File): Boolean {
         val j = read(root) ?: return false
-        val current = j.optInt("version") >= VERSION
-        val setups = if (current) j.optJSONArray("emulatorSetups").objects().map(::setupOf) else emptyList()
-        val profiles = if (current) j.optJSONArray("launcherProfiles").objects().map(::profileOf) else emptyList()
-        val rules = if (current) j.optJSONArray("launchRules").objects().map {
-            LaunchRuleEntity(it.getString("key"), it.getString("platform"), it.getString("targetComponent"),
-                it.optString("appLabel"))
-        } else emptyList()
-        val tracking = j.optJSONArray("gameTracking").objects()
-            .map { GameTrackingEntity(it.getString("gameKey"), it.getJSONObject("tracking").toString()) }
+        val (setups, profiles, rules, tracking) = runCatching {
+            Parsed(
+                j.getJSONArray("emulatorSetups").objects().map(::setupOf),
+                j.getJSONArray("launcherProfiles").objects().map(::profileOf),
+                j.getJSONArray("launchRules").objects().map {
+                    LaunchRuleEntity(it.getString("key"), it.getString("platform"), it.getString("targetComponent"),
+                        it.getString("appLabel"))
+                },
+                j.getJSONArray("gameTracking").objects()
+                    .map { GameTrackingEntity(it.getString("gameKey"), it.getJSONObject("tracking").toString()) }
+            )
+        }.getOrElse { e -> Log.e(TAG, "Config file ${file(root)} can't be read", e); return false }
         db.withTransaction {
-            if (current) {
-                db.emulatorSetupDao().deleteAll()
-                setups.forEach { db.emulatorSetupDao().upsert(it) }
-                db.launcherProfileDao().deleteAll()
-                profiles.forEach { db.launcherProfileDao().upsert(it) }
-                db.launchRuleDao().deleteAll()
-                rules.forEach { db.launchRuleDao().upsert(it) }
-            }
+            db.emulatorSetupDao().deleteAll()
+            setups.forEach { db.emulatorSetupDao().upsert(it) }
+            db.launcherProfileDao().deleteAll()
+            profiles.forEach { db.launcherProfileDao().upsert(it) }
+            db.launchRuleDao().deleteAll()
+            rules.forEach { db.launchRuleDao().upsert(it) }
             db.saveSlotDao().deleteAllTracking()
             tracking.forEach { db.saveSlotDao().upsertTracking(it) }
         }
-        prefs.importPortable(j.optJSONObject("settings") ?: JSONObject())
+        prefs.importPortable(j.getJSONObject("settings"))
         return true
     }
 
+    private data class Parsed(
+        val setups: List<EmulatorSetupEntity>, val profiles: List<LauncherProfileEntity>,
+        val rules: List<LaunchRuleEntity>, val tracking: List<GameTrackingEntity>
+    )
+
+    /** The config file's JSON, or null if there's none in this [VERSION]. */
     private fun read(root: File): JSONObject? =
-        runCatching { JSONObject(file(root).readText()) }.getOrNull()
+        runCatching { JSONObject(file(root).readText()) }.getOrNull()?.takeIf { it.optInt("version") == VERSION }
 
     private fun setupJson(s: EmulatorSetupEntity) = JSONObject()
         .put("platform", s.platform).put("packageName", s.packageName).put("savesLike", s.savesLike)
@@ -109,22 +113,22 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
 
     private fun setupOf(j: JSONObject) = EmulatorSetupEntity(
         platform = j.getString("platform"), packageName = j.getString("packageName"),
-        savesLike = j.optString("savesLike").ifEmpty { j.getString("packageName") },
-        definitionId = j.optString("definitionId"), layoutId = j.optString("layoutId"),
-        baseDir = j.optString("baseDir"), enabledOptional = j.optString("enabledOptional"),
-        confirmed = j.optBoolean("confirmed")
+        savesLike = j.getString("savesLike"),
+        definitionId = j.getString("definitionId"), layoutId = j.getString("layoutId"),
+        baseDir = j.getString("baseDir"), enabledOptional = j.getString("enabledOptional"),
+        confirmed = j.getBoolean("confirmed")
     )
 
     private fun profileJson(p: LauncherProfileEntity) = JSONObject()
-        .put("id", p.id).put("launcherId", p.launcherId).put("platform", p.platform).put("label", p.label)
+        .put("id", p.id).put("launcherId", p.launcherId).put("platform", p.platform)
         .put("sourceLabel", p.sourceLabel).put("command", p.command).put("targetComponent", p.targetComponent)
         .put("matchKind", p.matchKind).put("savesLike", p.savesLike)
 
     private fun profileOf(j: JSONObject) = LauncherProfileEntity(
         id = j.getString("id"), launcherId = j.getString("launcherId"), platform = j.getString("platform"),
-        label = j.getString("label"), sourceLabel = j.optString("sourceLabel"), command = j.getString("command"),
-        targetComponent = j.getString("targetComponent"), matchKind = j.optString("matchKind"),
-        savesLike = j.optString("savesLike").ifEmpty { j.getString("targetComponent").substringBefore('/') }
+        sourceLabel = j.getString("sourceLabel"), command = j.getString("command"),
+        targetComponent = j.getString("targetComponent"), matchKind = j.getString("matchKind"),
+        savesLike = j.getString("savesLike")
     )
 
     private fun JSONArray?.objects(): List<JSONObject> =
@@ -132,7 +136,8 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
 
     private companion object {
         const val FILE_NAME = "saveslots.json"
-        /** 2: emulator setups + launcher profiles (1 had profiles combining both). */
-        const val VERSION = 2
+        const val TAG = "SaveSlots"
+        /** The file's format; a file in another one isn't read. */
+        const val VERSION = 1
     }
 }
