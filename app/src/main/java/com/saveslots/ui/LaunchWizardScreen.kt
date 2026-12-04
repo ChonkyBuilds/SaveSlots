@@ -90,11 +90,18 @@ private fun LazyListScope.appStep(s: WizardUiState, vm: LaunchWizardViewModel, f
 
 private fun LazyListScope.systemStep(s: WizardUiState, vm: LaunchWizardViewModel, first: FocusRequester) {
     heading("Which system are the games in ${s.romFolder.substringAfterLast('/')}?")
-    // The guess first.
-    val ordered = listOfNotNull(s.system) + s.systems.filter { it != s.system }
+    // The guess first, then the platforms SaveSlots knows the app for, then the rest.
+    val ordered = (listOfNotNull(s.system) + s.systems.filter { it in s.appSystems } + s.systems).distinct()
     itemsIndexed(ordered, key = { _, sys -> sys }) { i, sys ->
-        WizardRow(title = sys, subtitle = if (sys == s.system) "Suggested from the folder / file type" else null,
-            highlight = sys == s.system, focus = if (i == 0) first else null) { vm.pickSystem(sys) }
+        WizardRow(
+            title = "${s.systemNames[sys] ?: sys}  ($sys)",
+            subtitle = when {
+                sys == s.system -> "Suggested from the folder / file type"
+                sys in s.appSystems -> "SaveSlots knows where ${s.app?.label} keeps these saves"
+                else -> null
+            },
+            highlight = sys == s.system, focus = if (i == 0) first else null
+        ) { vm.pickSystem(sys) }
     }
 }
 

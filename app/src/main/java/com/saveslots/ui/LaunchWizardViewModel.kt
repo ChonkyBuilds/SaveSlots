@@ -11,6 +11,7 @@ import com.saveslots.SaveSlotsApp
 import com.saveslots.data.db.EmulatorSetupEntity
 import com.saveslots.data.db.LaunchRuleEntity
 import com.saveslots.data.model.LaunchRequest
+import com.saveslots.data.model.Platforms
 import com.saveslots.domain.SaveLocation
 import com.saveslots.launcher.LaunchRules
 import com.saveslots.launcher.LaunchTarget
@@ -38,7 +39,9 @@ data class WizardUiState(
     val romFolder: String = "",
     val apps: List<WizardApp> = emptyList(),
     val app: WizardApp? = null,
-    val systems: List<String> = emptyList(),
+    val systems: List<String> = emptyList(),               // the picked app's platforms first
+    val systemNames: Map<String, String> = emptyMap(),
+    val appSystems: Set<String> = emptySet(),              // platforms SaveSlots knows the picked app for
     val system: String? = null,
     val locations: List<LocationChoiceUi> = emptyList(),   // recognised emulator: its save locations
     val location: SaveLocation? = null,                     // the chosen one (or the picked folder)
@@ -53,7 +56,8 @@ data class WizardUiState(
 
 /**
  * The launch wizard: a game was launched with no profile and no launch rule (a launcher SaveSlots
- * has no integration for). It asks which installed app is the emulator and the platform, then
+ * has no integration for). It asks which installed app is the emulator and the platform (any:
+ * an app SaveSlots doesn't know there gets game-specific saves), then
  * makes a launch rule for the ROM's folder (or this game). Where that app keeps the platform's
  * saves is its emulator setup (shared with every launcher): asked here only while it's new or
  * just SaveSlots' guess. The launch itself is relayed as received (LaunchContract).
@@ -74,12 +78,17 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
         this.request = request
         viewModelScope.launch {
             val apps = withContext(Dispatchers.IO) { installedEmulatorCandidates() }
-            val systems = c.definitions.all().flatMap { it.systems }.filter { it != "*" }.toSortedSet()
-            val guess = guessSystem(rom, systems)
+            // Any platform: an emulator SaveSlots doesn't know still works, with game-specific saves.
+            val known = (c.definitions.all().flatMap { it.systems } + Platforms.all).filter { it != "*" }.toSet()
+            val names = withContext(Dispatchers.IO) {
+                runCatching { c.esdeCatalog.systems.associate { it.name to it.fullName } }.getOrDefault(emptyMap())
+            }
+            val guess = guessSystem(rom, known)
             _state.update {
                 it.copy(
                     loading = false, romName = rom.nameWithoutExtension, romFolder = rom.parent.orEmpty(),
-                    apps = apps, systems = (systems + guess).sorted(), system = guess, wholeFolder = wholeFolder
+                    apps = apps, systems = (known + guess).sorted(), system = guess, wholeFolder = wholeFolder,
+                    systemNames = (known + guess).associateWith { p -> names[p] ?: Platforms.displayName(p) }
                 )
             }
         }
@@ -87,7 +96,11 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- steps --------------------------------------------------------------------------------
 
-    fun pickApp(app: WizardApp) = _state.update { it.copy(app = app, step = WizardStep.System, message = null) }
+    fun pickApp(app: WizardApp) = _state.update { s ->
+        val appSystems = c.definitions.all().filter { it.app(app.packageName) != null }.flatMap { it.systems }
+            .filter { it != "*" }.toSet()
+        s.copy(app = app, appSystems = appSystems, step = WizardStep.System, message = null)
+    }
 
     fun pickSystem(system: String) = viewModelScope.launch {
         val app = _state.value.app ?: return@launch
