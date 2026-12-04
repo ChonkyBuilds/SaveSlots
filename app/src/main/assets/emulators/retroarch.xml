@@ -9,7 +9,8 @@
 <!-- Only systems whose cores keep a single .srm battery save; e.g. the 3DS Citra core does not. -->
 <emulator id="retroarch" name="RetroArch"
           systems="gb gbc gba nes fds snes sfc nds n64 virtualboy genesis megadrive mastersystem gamegear sega32x segacd
-                   pcengine pcenginecd tg16 psx atari2600 atari7800 atarilynx ngp ngpc wonderswan wonderswancolor">
+                   pcengine pcenginecd tg16 psx atari2600 atari7800 atarilynx ngp ngpc wonderswan wonderswancolor
+                   famicom snesna satellaview sufami sgb mark3 megadrivejp sega32xjp sega32xna supergrafx">
     <app package="com.retroarch.aarch64" activity="com.retroarch.browser.retroactivity.RetroActivityFuture"/>
     <app package="com.retroarch.ra32" activity="com.retroarch.browser.retroactivity.RetroActivityFuture"/>
     <app package="com.retroarch" activity="com.retroarch.browser.retroactivity.RetroActivityFuture"/>
