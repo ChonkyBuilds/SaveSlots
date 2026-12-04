@@ -22,7 +22,8 @@ data class EmulatorCandidate(
     val appLabel: String,
     val match: MatchKind,
     val definition: EmulatorDefinition?,  // null = SaveSlots doesn't know where this emulator saves
-    val defaultBase: String?
+    /** The package whose save knowledge applies: the app's own, or for a fork the app it's a build of. */
+    val savesLike: String
 ) {
     val profileId get() = "$system/$slug"
     val esdeLabel get() = "saveslots_$slug"
@@ -69,23 +70,25 @@ class EmulatorDetector(
             val emu = cmd.emulatorName ?: continue
             val rules = catalog.findRules[emu] ?: continue
             val label = cmd.label ?: emu
-            val def = definitions.forEsDeEmulator(emu, system.name)
-            val defaultBase = def?.esdeEmulators?.get(emu)
 
-            // EXACT: first installed entry wins, like ES-DE itself.
+            // EXACT: first installed entry wins, like ES-DE itself. Where it saves is SaveSlots'
+            // own knowledge, by the app's package.
             val exact = rules.firstOrNull { activityExists(it) }
             if (exact != null) {
                 raw += EmulatorCandidate(system.name, "", label, cmd.command, exact, appLabel(exact.packageName),
-                    MatchKind.EXACT, def, defaultBase)
+                    MatchKind.EXACT, definitions.forPackage(exact.packageName, system.name), exact.packageName)
             }
             // FORK: unknown apps containing one of the rule's activity classes. Commands are in
-            // ES-DE's preference order, so each fork is offered once, under the first match.
+            // ES-DE's preference order, so each fork is offered once, under the first match. A
+            // fork SaveSlots doesn't know saves like the app it's a build of.
             for ((pkg, classes) in activitiesByPackage) {
                 if (pkg in forkMatched) continue
-                val cls = rules.map { it.className }.firstOrNull { it in classes } ?: continue
+                val rule = rules.firstOrNull { it.className in classes } ?: continue
                 forkMatched += pkg
+                val def = definitions.forPackage(pkg, system.name) ?: definitions.forPackage(rule.packageName, system.name)
                 raw += EmulatorCandidate(system.name, "", "$label (as ${appLabel(pkg)})", cmd.command,
-                    ComponentName(pkg, cls), appLabel(pkg), MatchKind.FORK, def, null)
+                    ComponentName(pkg, rule.className), appLabel(pkg), MatchKind.FORK, def,
+                    if (definitions.forPackage(pkg, system.name) != null) pkg else rule.packageName)
             }
         }
         return assignSlugs(raw)
@@ -102,7 +105,8 @@ class EmulatorDetector(
             .setPackage(pkg)
         val activity = pm.queryIntentActivities(probe, 0).firstOrNull()?.activityInfo ?: return null
         val generic = EmulatorCandidate(system.name, "", appLabel(pkg), GENERIC_COMMAND,
-            ComponentName(activity.packageName, activity.name), appLabel(pkg), MatchKind.GENERIC, null, null)
+            ComponentName(activity.packageName, activity.name), appLabel(pkg), MatchKind.GENERIC,
+            definitions.forPackage(pkg, system.name), pkg)
         return assignSlugs(listOf(generic), takenSlugs).single()
     }
 

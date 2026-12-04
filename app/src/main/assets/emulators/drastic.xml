@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Save definition format (all files in this folder):
+  Save definition format (all files in this folder). SaveSlots' own knowledge of where emulators
+  keep saves, independent of any launcher: apps are named by Android package.
 
-  <emulator id="..." name="..." systems="nds n3ds | *">
-    <esde emulator="NAME" [base="..."]/>   ES-DE find-rule names this applies to; optional default base folder
-    <app component="package/.Activity"/>   An app this definition recognises (launch wizard), and what to start
+  <emulator id="..." name="..." systems="nds n3ds | *">     platforms = ES-DE system names
+    <app package="..." [activity=".Activity"] [base="..."]/>
+        An app this definition covers. activity: what to start when a launch doesn't say (the
+        launch wizard). base: this app's default folder for the first single-folder layout.
     <layout id="..." label="..." base="...">   One way the emulator can be set up; user picks one
       <file path="..." [optional="Label"]/>    File(s) relative to base. `*` allowed in the file name.
       <dir path="..." [optional="Label"]/>     Whole folder relative to base.
@@ -12,16 +14,17 @@
     <core file="gambatte" name="Gambatte"/>    libretro core file id -> folder name, for {core}
   </emulator>
 
-  Variables: {romName} (file name without extension), {romFile}, {romDir}, {system},
-             {titleId}, {titleIdLow}, {extdataId} (3DS, read from the ROM header).
-  In a layout base only: {core} = the libretro core in ES-DE's command, named via <core>
-             (resolved once, when the profile is set up; see retroarch.xml).
+  Variables: {romName} (file name without extension), {romFile}, {romDir}, {system}, and
+             whatever a platform's ROM reader provides (domain/RomReaders.kt), e.g. for n3ds:
+             {titleId}, {titleIdLow}, {extdataId} from the ROM header. A variable no reader
+             provides on one of the definition's platforms leaves the definition out (the reason
+             shows in Setup → Emulators).
+  {core} = the libretro core the launch loads, named via <core> (see retroarch.xml).
 
-  Copy a file to /storage/emulated/0/SaveSlots/emulators/ to override or add emulators.
+  Copy a file to /storage/emulated/0/SaveSlots/emulators/ to override (same id) or add emulators.
 -->
 <emulator id="drastic" name="DraStic" systems="nds">
-    <esde emulator="DRASTIC"/>
-    <app component="com.dsemu.drastic/.DraSticActivity"/>
+    <app package="com.dsemu.drastic" activity=".DraSticActivity"/>
     <layout id="backup" label="DraStic backup folder" base="/storage/emulated/0/DraStic/backup">
         <file path="{romName}.dsv"/>
         <file path="{romName}.sav"/>

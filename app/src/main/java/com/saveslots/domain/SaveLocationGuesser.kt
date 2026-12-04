@@ -26,15 +26,14 @@ data class LocationGuess(val location: SaveLocation, val reason: String)
 class SaveLocationGuesser(private val saveSets: SaveSetManager) {
 
     /** Each layout's default location for [p] (its command and target app). */
-    fun defaults(def: EmulatorDefinition, p: ProfileEntity, esdeDefaultBase: String? = null): List<SaveLocation> =
-        def.layouts.mapIndexed { i, layout ->
-            // The ES-DE emulator's own default folder (e.g. Citra vs Azahar) replaces the first one.
-            val base = esdeDefaultBase?.takeIf { i == 0 && !layout.isPerRom } ?: layout.base
-            SaveLocation(layout.id, resolveCore(def, base, p.command))
+    fun defaults(def: EmulatorDefinition, p: ProfileEntity): List<SaveLocation> =
+        def.layouts.map { layout ->
+            // The app's own default folder (e.g. Citra vs Azahar) replaces the first single-folder one.
+            SaveLocation(layout.id, resolveCore(def, def.defaultBase(layout, p.targetComponent.substringBefore('/')), p.command))
         }
 
-    fun guess(def: EmulatorDefinition, p: ProfileEntity, roms: List<File>, esdeDefaultBase: String? = null): LocationGuess {
-        val defaults = defaults(def, p, esdeDefaultBase)
+    fun guess(def: EmulatorDefinition, p: ProfileEntity, roms: List<File>): LocationGuess {
+        val defaults = defaults(def, p)
         fromRetroArchSettings(def, p)?.let { return it }
         mostExistingSaves(def, p, roms, defaults)?.let { return it }
         return LocationGuess(defaults.first(), "default")

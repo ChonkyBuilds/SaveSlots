@@ -194,7 +194,8 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
         val pm = getApplication<Application>().packageManager
         val defs = c.definitions.all()
         return c.detector.installedApps().mapNotNull { app ->
-            val known = defs.firstNotNullOfOrNull { d -> d.componentFor(app.packageName)?.let { d to it } }
+            val def = defs.firstOrNull { it.app(app.packageName) != null }
+            val known = def?.app(app.packageName)?.component?.let { def to it }
             val component: String = known?.second ?: run {
                 // The activity that opens files (what a launcher's VIEW intent reaches), else the app's main one.
                 val probe = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://probe/rom.bin"), "*/*")
@@ -202,7 +203,7 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
                 pm.queryIntentActivities(probe, 0).firstOrNull()?.activityInfo?.let { ComponentName(it.packageName, it.name) }
                     ?: pm.getLaunchIntentForPackage(app.packageName)?.component
             }?.flattenToString() ?: return@mapNotNull null
-            WizardApp(app.packageName, app.label, component, known?.first?.id, known?.first?.name)
+            WizardApp(app.packageName, app.label, component, def?.id, def?.name)
         }.sortedWith(compareBy<WizardApp> { it.definitionId == null }.thenBy { it.label.lowercase() })
     }
 

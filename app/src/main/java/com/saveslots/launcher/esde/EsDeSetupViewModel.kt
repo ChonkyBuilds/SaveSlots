@@ -214,14 +214,14 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
                 sourceLabel = cand.sourceLabel, command = cand.command,
                 targetComponent = cand.component.flattenToString(), matchKind = cand.match.name,
                 definitionId = def.id, layoutId = def.layouts.first().id, baseDir = "", launcherId = MINE
-            ), cand.defaultBase))
+            )))
         }
         _state.update { it.copy(needsWrite = true) }
     }
 
     /** [p] with its save location set to SaveSlots' best guess (see SaveLocationGuesser). */
-    private suspend fun guessed(def: EmulatorDefinition, p: ProfileEntity, esdeDefaultBase: String? = null): ProfileEntity {
-        val g = withContext(Dispatchers.IO) { c.locationGuesser.guess(def, p, roms[p.system].orEmpty(), esdeDefaultBase) }
+    private suspend fun guessed(def: EmulatorDefinition, p: ProfileEntity): ProfileEntity {
+        val g = withContext(Dispatchers.IO) { c.locationGuesser.guess(def, p, roms[p.system].orEmpty()) }
         Log.e(TAG, "Save location for ${p.id}: ${g.location} (${g.reason})")
         return p.copy(layoutId = g.location.layoutId, baseDir = g.location.baseDir, enabledOptional = "")
     }
@@ -298,7 +298,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
                 sourceLabel = cand.sourceLabel, command = cand.command,
                 targetComponent = cand.component.flattenToString(), matchKind = cand.match.name,
                 definitionId = def.id, layoutId = def.layouts.first().id, baseDir = "", launcherId = MINE
-            ), cand.defaultBase))
+            )))
             adopted += id
         }
         rebuild()
@@ -321,10 +321,9 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshDetection(p: ProfileEntity) {
         val def = c.definitions.get(p.definitionId) ?: return
         val list = roms[p.system] ?: return
-        val esdeDefaultBase = candidates[p.system]?.firstOrNull { it.profileId == p.id }?.defaultBase
         viewModelScope.launch {
             locationInfo[p.id] = withContext(Dispatchers.IO) {
-                c.locationGuesser.defaults(def, p, esdeDefaultBase) to c.locationGuesser.guess(def, p, list, esdeDefaultBase)
+                c.locationGuesser.defaults(def, p) to c.locationGuesser.guess(def, p, list)
             }
             val text = withContext(Dispatchers.IO) {
                 var found = 0

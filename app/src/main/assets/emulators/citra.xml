@@ -1,20 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Citra family (Azahar, AzaharPlus, Citra, Lime3DS and forks). Format: see drastic.xml
+  Citra family (Azahar, AzaharPlus, Citra, Lime3DS). Format: see drastic.xml
   A 3DS save is two folders named by the title ID read from the ROM header: the title's
   save data and (for some games) its extra data.
 -->
 <emulator id="citra" name="Citra / Azahar" systems="n3ds">
-    <esde emulator="AZAHAR" base="/storage/emulated/0/Azahar"/>
-    <esde emulator="AZAHARPLUS"/>
-    <esde emulator="LIME3DS"/>
-    <esde emulator="CITRA" base="/storage/emulated/0/citra-emu"/>
-    <esde emulator="CITRA-CANARY"/>
-    <app component="org.azahar_emu.azahar/org.citra.citra_emu.activities.EmulationActivity"/>
-    <app component="io.github.azaharplus.android/org.citra.citra_emu.activities.EmulationActivity"/>
-    <app component="io.github.lime3ds.android/org.citra.citra_emu.activities.EmulationActivity"/>
-    <app component="org.citra.citra_emu/.activities.EmulationActivity"/>
-    <app component="org.citra.citra_emu.canary/org.citra.citra_emu.activities.EmulationActivity"/>
+    <app package="org.azahar_emu.azahar" activity="org.citra.citra_emu.activities.EmulationActivity" base="/storage/emulated/0/Azahar"/>
+    <app package="io.github.azaharplus.android" activity="org.citra.citra_emu.activities.EmulationActivity"/>
+    <app package="io.github.lime3ds.android" activity="org.citra.citra_emu.activities.EmulationActivity"/>
+    <app package="org.citra.citra_emu" activity=".activities.EmulationActivity" base="/storage/emulated/0/citra-emu"/>
+    <app package="org.citra.citra_emu.canary" activity="org.citra.citra_emu.activities.EmulationActivity"/>
     <layout id="userdir" label="Emulator user folder" base="/storage/emulated/0/Azahar">
         <dir path="sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000/{titleIdLow}/data"/>
         <dir path="sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/extdata/00000000/{extdataId}"/>

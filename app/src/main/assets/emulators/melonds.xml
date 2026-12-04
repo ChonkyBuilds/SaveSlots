@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- melonDS (standalone). Format: see drastic.xml -->
+<!-- melonDS (standalone; also melonDS DualScreen, which ES-DE calls WATERMELONDS). Format: see drastic.xml -->
 <emulator id="melonds" name="melonDS" systems="nds">
-    <esde emulator="MELONDS"/>
-    <esde emulator="MELONDS-NIGHTLY"/>
-    <app component="me.magnum.melonds/.ui.emulator.EmulatorActivity"/>
-    <app component="me.magnum.melondualds/me.magnum.melonds.ui.emulator.EmulatorActivity"/>
-    <app component="me.magnum.melonds.nightly/me.magnum.melonds.ui.emulator.EmulatorActivity"/>
+    <app package="me.magnum.melonds" activity=".ui.emulator.EmulatorActivity"/>
+    <app package="me.magnum.melondualds" activity="me.magnum.melonds.ui.emulator.EmulatorActivity"/>
+    <app package="me.magnum.melonds.nightly" activity="me.magnum.melonds.ui.emulator.EmulatorActivity"/>
     <layout id="rom" label="Next to the ROM" base="{romDir}">
         <file path="{romName}.sav"/>
         <file path="{romName}.ml*" optional="Save states"/>

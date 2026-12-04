@@ -2,7 +2,7 @@
 <!--
   RetroArch (all cores). Format: see drastic.xml
   RetroArch's default ("Sort Saves into Folders by Core Name" on) keeps each core's saves in
-  saves/<core name>; {core} picks that folder from the core in ES-DE's command, via the <core>
+  saves/<core name>; {core} picks that folder from the core the launch loads, via the <core>
   table below (core file id -> name RetroArch uses; taken from libretro-core-info's corename,
   checked against a device where possible). An existing folder with a matching name wins.
 -->
@@ -10,10 +10,9 @@
 <emulator id="retroarch" name="RetroArch"
           systems="gb gbc gba nes fds snes sfc nds n64 virtualboy genesis megadrive mastersystem gamegear sega32x segacd
                    pcengine pcenginecd tg16 psx atari2600 atari7800 atarilynx ngp ngpc wonderswan wonderswancolor">
-    <esde emulator="RETROARCH"/>
-    <app component="com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture"/>
-    <app component="com.retroarch.ra32/com.retroarch.browser.retroactivity.RetroActivityFuture"/>
-    <app component="com.retroarch/com.retroarch.browser.retroactivity.RetroActivityFuture"/>
+    <app package="com.retroarch.aarch64" activity="com.retroarch.browser.retroactivity.RetroActivityFuture"/>
+    <app package="com.retroarch.ra32" activity="com.retroarch.browser.retroactivity.RetroActivityFuture"/>
+    <app package="com.retroarch" activity="com.retroarch.browser.retroactivity.RetroActivityFuture"/>
     <layout id="core" label="RetroArch saves folder, sorted by core (RetroArch default)"
             base="/storage/emulated/0/RetroArch/saves/{core}">
         <file path="{romName}.srm"/>
