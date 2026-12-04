@@ -75,6 +75,8 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
     /** Per platform + package: each layout's default location and the guess. Computed off the main thread. */
     private val locationInfo = mutableMapOf<Pair<String, String>, Pair<List<SaveLocation>, LocationGuess>>()
     private val detected = mutableMapOf<Pair<String, String>, String>()
+    /** Per platform + package: a per-core location's base folder → the folders it stands for (see [describe]). */
+    private val coreFolders = mutableMapOf<Pair<String, String>, Map<String, List<String>>>()
     private val pending = mutableSetOf<Pair<String, String>>()
 
     init {
@@ -146,12 +148,12 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
             setUp = setup != null,
             confirmed = setup?.confirmed == true,
             folder = when {
-                current != null && def != null -> describe(def, current, platform)
-                setup == null && def != null -> info?.second?.location?.let { describe(def, it, platform) }
+                current != null && def != null -> describe(def, current, platform, pkg)
+                setup == null && def != null -> info?.second?.location?.let { describe(def, it, platform, pkg) }
                 else -> null
             },
             guessReason = info?.second?.reason?.takeIf { it != "default" },
-            locations = if (def != null && current != null && info != null) choices(def, current, info, platform) else emptyList(),
+            locations = if (def != null && current != null && info != null) choices(def, current, info, platform, pkg) else emptyList(),
             canBrowse = def?.layouts?.any { !it.isPerRom } == true,
             optionals = layout?.entries?.withIndex()?.filter { it.value.optionalLabel != null }
                 ?.map { (i, e) -> OptionalUi(i, e.optionalLabel!!, i in setup?.enabledOptionalSet.orEmpty()) }.orEmpty(),
@@ -161,24 +163,32 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The "Change" menu: each layout at its default folder, plus the guess and the current one if they're neither. */
     private fun choices(
-        def: EmulatorDefinition, current: SaveLocation, info: Pair<List<SaveLocation>, LocationGuess>, platform: String
+        def: EmulatorDefinition, current: SaveLocation, info: Pair<List<SaveLocation>, LocationGuess>, platform: String,
+        pkg: String
     ): List<LocationChoiceUi> {
         val (defaults, guess) = info
         val all = defaults + listOf(guess.location, current).filter { it !in defaults }.distinct()
         return all.map { loc ->
             LocationChoiceUi(
                 layoutId = loc.layoutId, baseDir = loc.baseDir, label = def.layout(loc.layoutId)?.label ?: loc.layoutId,
-                preview = describe(def, loc, platform),
+                preview = describe(def, loc, platform, pkg),
                 selected = loc == current,
                 detected = guess.reason.takeIf { guess.location == loc && guess.reason != "default" }
             )
         }
     }
 
-    /** A location for display; a per-ROM one shows an example ROM's folder, {core} says so. */
-    private fun describe(def: EmulatorDefinition, loc: SaveLocation, platform: String): String {
-        val base = loc.baseDir.replace(EmulatorDefinition.CORE_VAR, "<core>")
-        if (def.layout(loc.layoutId)?.isPerRom != true) return base
+    /**
+     * A location for display. A per-core one (RetroArch sorting saves by core) shows the actual
+     * folders: those of the cores the platform's launch options use, else those already holding
+     * saves, else the parent folder. A per-ROM one shows an example ROM's folder.
+     */
+    private fun describe(def: EmulatorDefinition, loc: SaveLocation, platform: String, pkg: String): String {
+        if (EmulatorDefinition.CORE_VAR in loc.baseDir) {
+            coreFolders[platform to pkg]?.get(loc.baseDir)?.takeIf { it.isNotEmpty() }?.let { return it.joinToString("\n") }
+            return loc.baseDir.substringBefore("/" + EmulatorDefinition.CORE_VAR) + ", in a folder named after the core"
+        }
+        if (def.layout(loc.layoutId)?.isPerRom != true) return loc.baseDir
         val example = roms[platform]?.firstOrNull()
             ?.let { runCatching { RomIdentity(it, platform).expand(loc.baseDir.replace("/" + EmulatorDefinition.CORE_VAR, "")) }.getOrNull() }
         return "Next to each ROM" + (example?.let { ", e.g. $it" } ?: "")
@@ -197,15 +207,21 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
                 val list = roms[platform].orEmpty()
                 val info = c.locationGuesser.defaults(def, savesLike) to
                     c.locationGuesser.guess(def, pkg, savesLike, platform, list)
-                val count = setup?.takeIf { it.hasDefinition && list.isNotEmpty() }?.let {
-                    c.locationGuesser.countExisting(def, SaveLocation(it.layoutId, it.baseDir), platform, list)
-                }
-                Triple(info, count, list.size)
+                val current = setup?.takeIf { it.hasDefinition }?.let { SaveLocation(it.layoutId, it.baseDir) }
+                val count = current?.takeIf { list.isNotEmpty() }?.let { c.locationGuesser.countExisting(def, it, platform, list) }
+                // The cores this app is launched with on the platform (their launch options' commands).
+                val cores = c.launcherProfiles.allNow().filter { it.platform == platform && it.packageName == pkg }
+                    .mapNotNull { EmulatorDefinition.coreId(it.command) }.toSet()
+                val folders = (info.first + info.second.location + listOfNotNull(current))
+                    .filter { EmulatorDefinition.CORE_VAR in it.baseDir }.distinct()
+                    .associate { it.baseDir to c.locationGuesser.coreFolders(def, it, cores, platform, list) }
+                Located(info, count, list.size, folders)
             }
             pending -= platform to pkg
             if (result == null) return@launch
-            val (info, count, total) = result
+            val (info, count, total, folders) = result
             locationInfo[platform to pkg] = info
+            coreFolders[platform to pkg] = folders
             if (count != null) detected[platform to pkg] = "Existing saves found for $count of $total games"
             else detected.remove(platform to pkg)
             rebuild()
@@ -278,6 +294,11 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
     fun clearMessage() = _state.update { it.copy(message = null) }
 
     private fun message(text: String) = _state.update { it.copy(message = text) }
+
+    private data class Located(
+        val info: Pair<List<SaveLocation>, LocationGuess>, val count: Int?, val total: Int,
+        val coreFolders: Map<String, List<String>>
+    )
 
     private companion object {
         const val TAG = "SaveSlots"

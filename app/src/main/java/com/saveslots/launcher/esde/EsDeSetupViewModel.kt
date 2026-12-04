@@ -147,7 +147,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
             setup == null -> "SaveSlots doesn't know where this app keeps saves: you pick each game's " +
                 "save files the first time the game is launched" to false
             def == null -> "Game-specific saves: you pick each game's save files the first time the game is launched" to true
-            else -> "Saves: ${describe(def, setup, system)}" +
+            else -> "Saves: ${describe(def, setup, system, (cand?.command ?: p!!.command).let(EmulatorDefinition::coreId))}" +
                 (if (setup.confirmed) "" else "\nSaveSlots' guess: check it in Setup → Emulators") to !setup.confirmed
         }
         return OptionUi(
@@ -167,9 +167,12 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** A setup's save folder for display; a per-ROM one shows an example ROM's folder. */
-    private fun describe(def: EmulatorDefinition, setup: EmulatorSetupEntity, system: String): String {
-        if (def.layout(setup.layoutId)?.isPerRom != true) return setup.baseDir.replace(EmulatorDefinition.CORE_VAR, "<core>")
+    /**
+     * A setup's save folder for display, as a launch with [core] (this option's libretro core)
+     * would use it; a per-ROM one shows an example ROM's folder.
+     */
+    private fun describe(def: EmulatorDefinition, setup: EmulatorSetupEntity, system: String, core: String?): String {
+        if (def.layout(setup.layoutId)?.isPerRom != true) return c.locationGuesser.resolveCore(def, setup.baseDir, core)
         val example = roms[system]?.firstOrNull()?.let { runCatching { RomIdentity(it, system).expand(setup.baseDir) }.getOrNull() }
         return "next to each ROM" + (example?.let { ", e.g. $it" } ?: "")
     }

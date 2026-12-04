@@ -152,7 +152,8 @@ app/src/main/
   (verified on device): `savefile_directory`, `sort_savefiles_enable`,
   `savefiles_in_content_dir`), else the layout where most of the platform's ROMs already have a
   save (`{core}`: any core's folder), else the first layout. The Emulators page shows only the
-  folder; its Change menu lists each layout with a path preview (the guess marked "Detected") plus
+  folder (a `{core}` one as real folders: each core the platform's launch options use, else the
+  core folders already holding its saves, else the parent folder; `SaveLocationGuesser.coreFolders`); its Change menu lists each layout with a path preview (the guess marked "Detected") plus
   Browse. A browsed folder on a per-ROM layout switches to the first layout that has a single folder.
 - **Per-game tracking** (game menu, Start in the picker; `game_tracking` table, device-local, JSON
   `GameTracking`): definition entries switched on/off for this game (overriding the emulator setup's

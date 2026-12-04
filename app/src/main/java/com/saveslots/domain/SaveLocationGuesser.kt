@@ -99,19 +99,32 @@ class SaveLocationGuesser(private val saveSets: SaveSetManager) {
      * core's folder; a ROM whose variables can't be read counts as none.
      */
     fun countExisting(def: EmulatorDefinition, loc: SaveLocation, system: String, roms: List<File>): Int {
-        val layout = def.layout(loc.layoutId) ?: return 0
-        val bases = if (CORE_VAR in loc.baseDir)
-            File(loc.baseDir.substringBefore(CORE_VAR)).listFiles { f -> f.isDirectory }.orEmpty()
-                .map { loc.baseDir.replace(CORE_VAR, it.name) }
-        else listOf(loc.baseDir)
-        return roms.count { rom ->
-            val id = RomIdentity(rom, system)
-            bases.any { base ->
-                runCatching {
-                    saveSets.resolve(SaveStrategy(def, layout, base, emptySet()), id).any { it.liveFiles().isNotEmpty() }
-                }.getOrDefault(false)
-            }
-        }
+        val bases = if (CORE_VAR in loc.baseDir) existingCoreFolders(loc.baseDir) else listOf(loc.baseDir)
+        return roms.count { rom -> bases.any { hasSave(def, loc.layoutId, it, rom, system) } }
+    }
+
+    /**
+     * The folders a per-core location ([loc] with `{core}`) stands for, for display: each of
+     * [cores] (libretro core ids, from the platform's launch options) resolved as a launch would
+     * ([resolveCore]); with none, the core folders that already hold one of [roms]' saves. Empty
+     * if neither is known (a location without `{core}`: just its own folder).
+     */
+    fun coreFolders(def: EmulatorDefinition, loc: SaveLocation, cores: Collection<String>, system: String, roms: List<File>): List<String> {
+        if (CORE_VAR !in loc.baseDir) return listOf(loc.baseDir)
+        if (cores.isNotEmpty()) return cores.map { resolveCore(def, loc.baseDir, it) }.distinct().sorted()
+        return existingCoreFolders(loc.baseDir).filter { base -> roms.any { hasSave(def, loc.layoutId, base, it, system) } }.sorted()
+    }
+
+    /** `{core}` replaced by each folder that exists in its place. */
+    private fun existingCoreFolders(base: String): List<String> =
+        File(base.substringBefore(CORE_VAR)).listFiles { f -> f.isDirectory }.orEmpty().map { base.replace(CORE_VAR, it.name) }
+
+    /** Whether [rom] has a save in [base] (a concrete folder) with layout [layoutId]; false if it can't be told. */
+    private fun hasSave(def: EmulatorDefinition, layoutId: String, base: String, rom: File, system: String): Boolean {
+        val layout = def.layout(layoutId) ?: return false
+        return runCatching {
+            saveSets.resolve(SaveStrategy(def, layout, base, emptySet()), RomIdentity(rom, system)).any { it.liveFiles().isNotEmpty() }
+        }.getOrDefault(false)
     }
 
     companion object {
