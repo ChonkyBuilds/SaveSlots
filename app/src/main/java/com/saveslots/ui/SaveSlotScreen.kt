@@ -62,6 +62,14 @@ class GameMenuActions(
     val onChangeSetup: (() -> Unit)? = null
 )
 
+/** What the "which files are the save?" prompt does; see [NoSavesPrompt]. */
+class NoSavesActions(
+    val onAdd: (path: String, isDir: Boolean) -> Unit,
+    val onNote: (String) -> Unit,
+    val onPlayWithout: () -> Unit,
+    val onDismiss: () -> Unit
+)
+
 /**
  * Cover art + shared Load / Rename / Delete buttons on the left, the slot list on the right.
  * The buttons act on the selected row; the last row ("New slot", index == slots.size) creates one.
@@ -80,7 +88,8 @@ fun SaveSlotScreen(
     onDeleteSlot: (SaveSlotUi) -> Unit,
     onNavigateSettings: () -> Unit,
     onDismissError: () -> Unit,
-    gameMenu: GameMenuActions
+    gameMenu: GameMenuActions,
+    noSaves: NoSavesActions
 ) {
     var showNewSlotDialog by remember { mutableStateOf(false) }
     var showGameMenu by remember { mutableStateOf(false) }
@@ -301,6 +310,10 @@ fun SaveSlotScreen(
                 onConfirm = onDismissEmulatorRunning,
                 onDismiss = onDismissEmulatorRunning
             )
+        }
+
+        state.noSaves?.takeIf { !state.isSwapping && !showGameMenu }?.let { p ->
+            NoSavesPrompt(p, state.gameInfo?.name, noSaves.onAdd, noSaves.onNote, noSaves.onPlayWithout, noSaves.onDismiss)
         }
 
         if (showGameMenu) {

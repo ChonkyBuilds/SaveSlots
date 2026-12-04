@@ -59,6 +59,10 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
     /** What this device tracks for [gameKey] beyond the emulator's defaults. Device-local: DB only. */
     suspend fun tracking(gameKey: String): GameTracking = GameTracking.parse(dao.tracking(gameKey)?.json)
 
+    /** Every game's tracking, by game key. */
+    suspend fun allTracking(): Map<String, GameTracking> =
+        dao.allTrackingNow().associate { it.gameKey to GameTracking.parse(it.json) }
+
     suspend fun setTracking(gameKey: String, t: GameTracking) =
         if (t == GameTracking()) dao.deleteTracking(gameKey)
         else dao.upsertTracking(GameTrackingEntity(gameKey, t.serialize()))

@@ -141,6 +141,12 @@ private fun SlotsRoute(
             onNote = slotsVm::showTrackingNote,
             onToggleInfo = { slotsVm.setInfoShown(it.field, !it.shown) },
             onChangeSetup = onChangeSetup
+        ),
+        noSaves = NoSavesActions(
+            onAdd = slotsVm::addFromPrompt,
+            onNote = slotsVm::promptNote,
+            onPlayWithout = slotsVm::playWithoutSlots,
+            onDismiss = slotsVm::dismissNoSaves
         )
     )
 }

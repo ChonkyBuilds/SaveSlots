@@ -52,8 +52,26 @@ data class SaveSlotUiState(
     val isSwapping: Boolean = false,       // true while capture/restore is in progress
     val tracked: List<TrackedItemUi> = emptyList(),   // the game menu's list (see refreshTracked)
     val trackingNote: String? = null,      // result of the last game-menu change (added, refused, …)
-    val infoFields: List<InfoFieldUi> = emptyList()   // game menu: save-info fields to show / hide
+    val infoFields: List<InfoFieldUi> = emptyList(),  // game menu: save-info fields to show / hide
+    /** The game's slots track no files: ask which (see [NoSavesUi]); null = not shown. */
+    val noSaves: NoSavesUi? = null
 )
+
+/**
+ * Shown when nothing would go into this game's slots: SaveSlots doesn't know where the emulator
+ * keeps this platform's saves (game-specific saves), or everything is unticked in the game menu.
+ * [onLoad]: the user tried to load a slot (vs. the picker just opened).
+ */
+data class NoSavesUi(
+    val reason: String,
+    val suggestions: List<SuggestionUi>,
+    val onLoad: Boolean,
+    val note: String? = null,
+    val busy: Boolean = false
+)
+
+/** A file or folder that looks like this game's save: named after the ROM, near it or where other games' saves are. */
+data class SuggestionUi(val path: String, val name: String, val folder: String, val isDir: Boolean, val detail: String)
 
 /** A save-info field in the game menu, shown in the slot list or not. */
 data class InfoFieldUi(val field: InfoField, val label: String, val shown: Boolean)
@@ -160,6 +178,9 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             val (gameInfo, cover) = meta.await()
             _state.update { it.copy(gameInfo = gameInfo, cover = cover, emulatorName = t.appLabel, loadProgress = 1f) }
 
+            runCatching { noSavesPrompt(onLoad = false) }.onFailure { Log.e(TAG, "Save suggestions failed", it) }
+                .getOrNull()?.let { p -> _state.update { it.copy(noSaves = p) } }
+
             combine(repo.slotsForGame(r.gameKey), repo.gameFlow(r.gameKey), container.prefs.slotSort) { slots, game, sort ->
                 sort to sorted(slots.map { it.toUi(isActive = it.id == game?.activeSlotId) }, sort)
             }.onEach { (sort, slotUis) ->
@@ -226,7 +247,9 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         checkingEmulator = true
         viewModelScope.launch {
             try {
-                if (emulatorRunning()) _state.update { it.copy(emulatorRunning = true) }
+                val noSaves = runCatching { noSavesPrompt(onLoad = true) }.getOrNull()
+                if (noSaves != null) _state.update { it.copy(noSaves = noSaves) }
+                else if (emulatorRunning()) _state.update { it.copy(emulatorRunning = true) }
                 else _state.update { it.copy(pendingSlot = slot) }
             } finally {
                 checkingEmulator = false
@@ -493,29 +516,110 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Track a file or folder picked by the user, unless it would clash with something. */
     fun addCustom(path: String, isDir: Boolean) {
-        val r = rom ?: return
-        val st = strategy
         viewModelScope.launch {
-            val problem = withContext(Dispatchers.IO) {
-                val f = File(path).normalize()
-                val tracking = repo.tracking(r.gameKey)
-                val others = runCatching { saveSets.trackable(st, r, tracking) }.getOrDefault(emptyList())
-                val root = repo.root().normalize().path
-                when {
-                    !f.exists() -> "$path doesn't exist."
-                    f.isDirectory != isDir -> "$path isn't a ${if (isDir) "folder" else "file"}."
-                    overlaps(f.path, root) -> "That's inside SaveSlots' own slot folder."
-                    f.path == r.romFile.path || r.romFile.path.startsWith(f.path + "/") ->
-                        "That's the game itself (or a folder containing it): a load would replace the ROM."
-                    else -> others.firstOrNull { overlaps(f.path, it.entry.file.path) || matchesPattern(f, it.entry) }
-                        ?.let { "It overlaps ${it.entry.file.path}, which this game already has." }
-                }
-            }
-            if (problem != null) _state.update { it.copy(trackingNote = problem) }
-            else changeTracking("Now tracking $path. It's saved into the slot you're using the next time it's backed up.") { t ->
-                t.copy(custom = t.custom + CustomEntry(File(path).normalize().path, isDir))
+            val problem = customProblem(path, isDir) ?: return@launch
+            _state.update { it.copy(trackingNote = problem) }
+        }
+    }
+
+    /** Adds [path] to this game's tracking; returns why not, or null when added. */
+    private suspend fun customProblem(path: String, isDir: Boolean): String? {
+        val r = rom ?: return "Nothing to track for."
+        val st = strategy
+        val problem = withContext(Dispatchers.IO) {
+            val f = File(path).normalize()
+            val tracking = repo.tracking(r.gameKey)
+            val others = runCatching { saveSets.trackable(st, r, tracking) }.getOrDefault(emptyList())
+            val root = repo.root().normalize().path
+            when {
+                !f.exists() -> "$path doesn't exist."
+                f.isDirectory != isDir -> "$path isn't a ${if (isDir) "folder" else "file"}."
+                overlaps(f.path, root) -> "That's inside SaveSlots' own slot folder."
+                f.path == r.romFile.path || r.romFile.path.startsWith(f.path + "/") ->
+                    "That's the game itself (or a folder containing it): a load would replace the ROM."
+                else -> others.firstOrNull { overlaps(f.path, it.entry.file.path) || matchesPattern(f, it.entry) }
+                    ?.let { "It overlaps ${it.entry.file.path}, which this game already has." }
             }
         }
+        if (problem != null) return problem
+        withContext(Dispatchers.IO) {
+            syncLock.withLock {
+                repo.setTracking(r.gameKey, repo.tracking(r.gameKey).let { t ->
+                    t.copy(custom = t.custom + CustomEntry(File(path).normalize().path, isDir))
+                })
+            }
+        }
+        _state.update { it.copy(trackingNote = "Now tracking $path. It's saved into the slot you're using the next time it's backed up.") }
+        refreshTracked()
+        return null
+    }
+
+    // ---- nothing tracked: ask which files are the save -------------------------------------------
+
+    /** The prompt to show if this game's slots would hold nothing, else null. Does file IO. */
+    private suspend fun noSavesPrompt(onLoad: Boolean): NoSavesUi? {
+        val r = rom ?: return null
+        val t = target ?: return null
+        if (entries().isNotEmpty()) return null
+        val reason = if (strategy == null)
+            "SaveSlots doesn't know where ${t.appLabel} keeps ${t.platform} saves, so each game's save files are " +
+                "picked once, here. Pick the file or folder the game saves to (it appears after the game first saves)."
+        else "Nothing is ticked in this game's menu, so slots would hold no files. Pick the file or folder the game saves to."
+        return NoSavesUi(reason, withContext(Dispatchers.IO) { suggestions(r) }, onLoad)
+    }
+
+    /**
+     * Files and folders named after the ROM (not the ROM, nor others like its disc tracks) in the
+     * ROM's folder and in the folders this platform's other games track files in, newest first.
+     */
+    private suspend fun suggestions(r: RomIdentity): List<SuggestionUi> {
+        val base = r.romFile.nameWithoutExtension
+        val learned = repo.allTracking().filterKeys { it.startsWith("${r.system}/") && it != r.gameKey }
+            .values.flatMap { it.custom }.mapNotNull { File(it.path).parentFile }
+        val folders = (listOfNotNull(r.romFile.parentFile) + learned).map { it.normalize() }.distinctBy { it.path }
+        val root = repo.root().normalize().path
+        return folders.flatMap { dir ->
+            dir.listFiles { f ->
+                f.name.startsWith(base) && f.path != r.romFile.path && !f.path.startsWith(root) &&
+                    (f.isDirectory || f.extension.lowercase() !in NOT_SAVES && !f.extension.equals(r.romFile.extension, true))
+            }.orEmpty().toList()
+        }.distinctBy { it.path }.sortedByDescending { it.lastModified() }.take(8).map { f ->
+            val detail = if (f.isDirectory) "Folder" else describeSize(f.length())
+            SuggestionUi(f.path, f.name, f.parent.orEmpty(), f.isDirectory,
+                "$detail · changed ${fmt.format(Date(f.lastModified()))}")
+        }
+    }
+
+    private fun describeSize(bytes: Long) = when {
+        bytes >= 1 shl 20 -> "%.1f MB".format(bytes / 1048576.0)
+        bytes >= 1024 -> "${bytes / 1024} KB"
+        else -> "$bytes bytes"
+    }
+
+    /** A pick from the prompt: track it, store the current save into a slot, close the prompt. */
+    fun addFromPrompt(path: String, isDir: Boolean) {
+        val p = _state.value.noSaves ?: return
+        _state.update { it.copy(noSaves = p.copy(busy = true, note = null)) }
+        viewModelScope.launch {
+            val problem = customProblem(path, isDir)
+            if (problem != null) {
+                _state.update { s -> s.copy(noSaves = s.noSaves?.copy(busy = false, note = problem)) }
+                return@launch
+            }
+            backUpOnOpen()
+            _state.update { it.copy(noSaves = null, trackingNote = null) }
+        }
+    }
+
+    fun promptNote(text: String) = _state.update { s -> s.copy(noSaves = s.noSaves?.copy(note = text)) }
+
+    fun dismissNoSaves() = _state.update { it.copy(noSaves = null) }
+
+    /** Start the game with its files as they are: no slot is loaded or stored. */
+    fun playWithoutSlots() {
+        val t = target ?: return
+        _state.update { it.copy(noSaves = null) }
+        viewModelScope.launch { _events.emit(SaveSlotEvent.LaunchEmulator(t.targetComponent)) }
     }
 
     private fun overlaps(a: String, b: String) = a == b || a.startsWith("$b/") || b.startsWith("$a/")
@@ -649,6 +753,11 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
+        /** Not saves, though named after the ROM: ROM, disc and archive files, playlists, media. */
+        val NOT_SAVES = setOf(
+            "cue", "bin", "iso", "chd", "img", "ccd", "sub", "mds", "mdf", "gdi", "cdi", "m3u", "pbp", "cso",
+            "rvz", "gcz", "wbfs", "wia", "ciso", "nkit", "zip", "7z", "rar", "png", "jpg", "jpeg", "txt", "xml"
+        )
         const val TAG = "SaveSlots"
         const val ATTEMPTS = 2
         const val COVER_PX = 720

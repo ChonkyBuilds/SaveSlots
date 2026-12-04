@@ -157,7 +157,7 @@ fun GameMenu(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MenuRowBox(highlighted: Boolean, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+internal fun MenuRowBox(highlighted: Boolean, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     val bring = remember { BringIntoViewRequester() }
     LaunchedEffect(highlighted) { if (highlighted) bring.bringIntoView() }
     val shape = RoundedCornerShape(10.dp)
