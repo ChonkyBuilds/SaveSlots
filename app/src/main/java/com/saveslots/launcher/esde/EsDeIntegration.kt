@@ -37,9 +37,6 @@ class EsDeIntegration(
             val result = withContext(Dispatchers.IO) { configWriter.write(esdeDir(), catalog(), mine) }
             return buildString {
                 append("Wrote ${result.commands} emulator option(s) for ${result.systems} system(s) to ${result.systemsFile.parent}. ")
-                if (result.relabeled > 0) append("Games and systems already set to a renamed option were updated " +
-                    "(${result.relabeled}). If ES-DE was open, write again after reopening it: it saves its " +
-                    "game lists when it quits. ")
                 if (result.backups.isNotEmpty()) append("Your previous files were backed up (${result.backups.joinToString { it.name }}). ")
                 append("\n\n**Quit and reopen ES-DE to apply.**\n\n")   // ** **: stands out (DialogText)
                 append("Then pick a \"SaveSlots: …\" entry as the alternative emulator for a system or game.")
@@ -79,7 +76,6 @@ class EsDeIntegration(
             .sortedBy { it.name.lowercase() }.toList()
 
     /** Whether the written config is in the current form (has the launcher id); rewrite if not. */
-    suspend fun configIsCurrent() = withContext(Dispatchers.IO) { configWriter.isCurrent(esdeDir()) }
 
     /** Profile ids in the config SaveSlots wrote into the ES-DE folder (empty if none). */
     suspend fun writtenCommands() = withContext(Dispatchers.IO) { configWriter.writtenCommands(esdeDir()) }

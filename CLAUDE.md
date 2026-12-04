@@ -143,8 +143,7 @@ app/src/main/
   automatically; ES-DE: `dir`, `romDir`). Its launch options carry `launcherId = id`; ids of non-ES-DE integrations are
   prefixed `<id>:`.
 - **Launcher id** (`SS_LAUNCHER`): launches name the integration that wrote their launch options
-  (ES-DE: `esde`), and metadata is asked of it alone; without it, every integration in order. ES-DE
-  config written before this lacks it: `EsDeConfigWriter.isCurrent` → "configuration needs writing".
+  (ES-DE: `esde`), and metadata is asked of it alone; without it, every integration in order.
 - **ES-DE launch options come from ES-DE's knowledge.** Its bundled config says how to launch;
   the detector matches installed apps to ES-DE commands: EXACT (package in find rules), FORK
   (unknown package containing an activity class a rule names, e.g. a renamed Azahar build —
@@ -287,12 +286,7 @@ is format 2 (`ConfigStore.VERSION`); a format 1 file restores only per-game trac
 
 i.e. ES-DE's own command for the emulator with `%EMULATOR_X%` → `%EMULATOR_SAVESLOTS%` and
 `%ANDROIDPACKAGE%` → the real package, plus our two extras. The label is `SaveSlots: ` + ES-DE's own label for the
-command (`EsDeConfigWriter.labels`, unique per system). ES-DE stores a chosen alternative emulator by
-label (`<altemulator>` per game, `<alternativeEmulator><label>` per system, in
-`ES-DE/gamelists/<system>/gamelist.xml`), so each write renames those references from the label the
-old file had and from the older `saveslots_<slug>` form (gamelist backed up once as
-`*.before-saveslots`). ES-DE saves its gamelists from memory when it quits, so a write while it runs
-may be undone; writing again after a restart fixes it. Merge rules: systems the user hasn't
+command (`EsDeConfigWriter.labels`, unique per system). Merge rules: systems the user hasn't
 customized get a full copy of the bundled `<system>` marked `Managed by SaveSlots` (regenerated each
 write); user-customized systems are kept verbatim with only our commands swapped; a user-made file is
 backed up once as `*.before-saveslots`.

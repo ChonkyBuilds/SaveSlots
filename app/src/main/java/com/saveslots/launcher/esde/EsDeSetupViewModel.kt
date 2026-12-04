@@ -109,12 +109,10 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(loading = false, esdeDir = esdeDir, romDir = romDir, problem = problem) }
         c.emulatorSetups.allNow().forEach(::refreshDetection)
         // The config is written into the ES-DE folder; if it isn't there (folder changed, or ES-DE
-        // reinstalled), ES-DE won't offer our emulators until it's written again. Config written by
-        // an older SaveSlots lacks the launcher extra: rewriting it is due too.
+        // reinstalled), ES-DE won't offer our emulators until it's written again.
         val hasProfiles = mine().isNotEmpty()
         val written = c.esde.config.isWritten()
-        val outdated = written && !c.esde.configIsCurrent()
-        _state.update { it.copy(configMissing = hasProfiles && !written, needsWrite = it.needsWrite || outdated) }
+        _state.update { it.copy(configMissing = hasProfiles && !written) }
         rebuild()
     }
 
@@ -290,7 +288,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
     fun writeConfig(takeMessage: Boolean = false, onWritten: ((String) -> Unit)? = null) = viewModelScope.launch {
         if (catalog == null) return@launch   // ES-DE couldn't be read; the page shows why
         val result = runCatching {
-            // Labels follow the current naming; the writer renames ES-DE's references along.
+            // Labels follow the current naming (EsDeConfigWriter.labels).
             val profiles = c.launcherProfiles.allNow()
             val labels = EsDeConfigWriter.labels(profiles.filter { it.launcherId == MINE })
             val current = profiles.map { p -> labels[p.id]?.takeIf { it != p.label }?.let { p.copy(label = it).also { c.launcherProfiles.upsert(it) } } ?: p }

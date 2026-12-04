@@ -34,7 +34,6 @@ class EsDeConfigWriter {
         private val WRITTEN_PROFILE = Regex("""%EXTRA_$EXTRA_PROFILE%=([^\s<]+)""")
         private val COMMAND = Regex("""<command[^>]*>(.*?)</command>""", RegexOption.DOT_MATCHES_ALL)
         private val OUR_EXTRA = Regex("""%EXTRA_($EXTRA_PROFILE|$EXTRA_ROM_PATH|$EXTRA_LAUNCHER)%=\S+""")
-        private val LABELED_COMMAND = Regex("""<command\s+label="([^"]*)"[^>]*>(.*?)</command>""", RegexOption.DOT_MATCHES_ALL)
 
         /** The name ES-DE shows for a launch option: ES-DE's own name for the emulator, marked as ours. */
         fun label(sourceLabel: String) = "SaveSlots: $sourceLabel"
@@ -57,21 +56,11 @@ class EsDeConfigWriter {
         }
     }
 
-    /** [relabeled]: games / systems in ES-DE's gamelists whose chosen emulator was renamed along. */
-    data class Result(val systemsFile: File, val systems: Int, val commands: Int, val backups: List<File>, val relabeled: Int)
+    data class Result(val systemsFile: File, val systems: Int, val commands: Int, val backups: List<File>)
 
     /** Whether [esdeDir] has our commands (false e.g. after pointing setup at another ES-DE folder). */
     fun isWritten(esdeDir: File): Boolean = runCatching {
         File(esdeDir, "custom_systems/es_systems.xml").readText().contains("%EMULATOR_SAVESLOTS%")
-    }.getOrDefault(false)
-
-    /**
-     * Whether our commands are in the current form (an older SaveSlots wrote them without the
-     * launcher id, or named them "saveslots_…").
-     */
-    fun isCurrent(esdeDir: File): Boolean = runCatching {
-        val text = File(esdeDir, "custom_systems/es_systems.xml").readText()
-        text.contains("%EXTRA_$EXTRA_LAUNCHER%") && !text.contains("label=\"saveslots_")
     }.getOrDefault(false)
 
     /**
@@ -89,8 +78,8 @@ class EsDeConfigWriter {
      * Whether [written] (from [writtenCommands]) launches what [p] would. An id alone isn't
      * enough: ids come from ES-DE's labels, so other installed apps or another ES-DE version can
      * give the same id to a different emulator (e.g. a standalone app's id going to a RetroArch
-     * core). The same command once SaveSlots' own extras are left out (older writes had fewer of
-     * them), or else the same libretro core, none for both being a standalone app (a system the
+     * core). The same command (SaveSlots' own extras left out), or else the same libretro
+     * core, none for both being a standalone app (a system the
      * user customized keeps their own paths, so its command differs from ES-DE's bundled one).
      */
     fun sameLaunch(written: String, p: LauncherProfileEntity): Boolean {
@@ -111,7 +100,6 @@ class EsDeConfigWriter {
         val systemsFile = File(dir, "es_systems.xml")
         val existing = if (systemsFile.exists()) systemsFile.readText() else ""
         backupOnce(systemsFile, "%EXTRA_$EXTRA_PROFILE%")?.let(backups::add)
-        val oldLabels = writtenLabels(existing)
 
         val out = StringBuilder("<?xml version=\"1.0\"?>\n<systemList>\n")
         val written = mutableSetOf<String>()
@@ -149,49 +137,7 @@ class EsDeConfigWriter {
             else "<?xml version=\"1.0\"?>\n<ruleList>\n$ourRule</ruleList>\n"
         )
 
-        // ES-DE remembers a chosen alternative emulator by its label: carry renamed ones along.
-        // Old names: what this file had, and the "saveslots_<slug>" form older versions wrote
-        // (checked on every write: ES-DE open meanwhile can save its gamelists with old names).
-        var relabeled = 0
-        for ((system, ps) in bySystem) {
-            val renames = ps.flatMap { p ->
-                setOfNotNull(oldLabels[p.id], "saveslots_" + p.id.substringAfter('/'))
-                    .filter { it != p.label }.map { it to p.label }
-            }
-            if (renames.isNotEmpty()) relabeled += relabelGamelist(File(esdeDir, "gamelists/$system/gamelist.xml"), renames, backups)
-        }
-
-        return Result(systemsFile, bySystem.keys.count { it in written }, profiles.size, backups, relabeled)
-    }
-
-    /** Launch option id → the label its command has in [systemsXml] (as SaveSlots last wrote it). */
-    internal fun writtenLabels(systemsXml: String): Map<String, String> =
-        LABELED_COMMAND.findAll(systemsXml).mapNotNull { m ->
-            WRITTEN_PROFILE.find(unescape(m.groupValues[2]))?.let { it.groupValues[1] to unescape(m.groupValues[1]) }
-        }.toMap()
-
-    /**
-     * Renames chosen alternative emulators in one system's gamelist: per game `<altemulator>`,
-     * for the whole system `<alternativeEmulator><label>`. The file is backed up the first time.
-     * Returns how many references changed.
-     */
-    internal fun relabelGamelist(file: File, renames: List<Pair<String, String>>, backups: MutableList<File>): Int {
-        if (!file.isFile) return 0
-        val text = file.readText()
-        var out = text
-        var count = 0
-        for ((old, new) in renames) {
-            for (tag in listOf("altemulator", "label")) {
-                val pattern = Regex("""(<$tag>\s*)${Regex.escape(escape(old))}(\s*</$tag>)""")
-                count += pattern.findAll(out).count()
-                out = pattern.replace(out) { m -> m.groupValues[1] + escape(new) + m.groupValues[2] }
-            }
-        }
-        if (count == 0) return 0
-        val backup = File(file.path + BACKUP_SUFFIX)
-        if (!backup.exists()) backups += file.copyTo(backup)
-        file.writeText(out)
-        return count
+        return Result(systemsFile, bySystem.keys.count { it in written }, profiles.size, backups)
     }
 
     /** The command ES-DE runs: the emulator's own command, retargeted at SaveSlots. */
