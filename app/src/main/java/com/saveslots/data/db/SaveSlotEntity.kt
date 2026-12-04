@@ -82,7 +82,7 @@ data class EmulatorSetupEntity(
 }
 
 /**
- * A launch option a launcher integration writes into its launcher (ES-DE: a `saveslots_*`
+ * A launch option a launcher integration writes into its launcher (ES-DE: a "SaveSlots: …"
  * alternative emulator): one emulator app for one platform. [id] ("nds/drastic") comes back in a
  * launch's SS_PROFILE extra; integrations other than ES-DE prefix theirs ("<launcherId>:…").
  * Where its saves are is the platform's emulator setup for the app, not part of the profile.
@@ -92,7 +92,7 @@ data class LauncherProfileEntity(
     @PrimaryKey val id: String,
     val launcherId: String,
     val platform: String,
-    val label: String,               // its name in the launcher, e.g. "saveslots_drastic"
+    val label: String,               // its name in the launcher, e.g. "SaveSlots: DraStic (Standalone)"
     val sourceLabel: String,         // what it was derived from, e.g. "DraStic (Standalone)"
     val command: String,             // the launcher's command for the real emulator, unmodified
     val targetComponent: String,     // flattened ComponentName of the real emulator activity

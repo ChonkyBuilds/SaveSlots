@@ -3,7 +3,7 @@ package com.saveslots.data.model
 import android.content.Intent
 
 /**
- * A game launch (see [com.saveslots.launcher.LaunchContract]): from ES-DE through a `saveslots_*`
+ * A game launch (see [com.saveslots.launcher.LaunchContract]): from ES-DE through a "SaveSlots: …"
  * alternative emulator, or from another launcher set up by hand. [forwardIntent] is what the
  * launcher would have sent the real emulator; it is relayed once a slot is chosen.
  * [profileId] is null when the launcher named none: a launch rule or the wizard supplies it.

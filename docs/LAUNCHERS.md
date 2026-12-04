@@ -5,7 +5,7 @@ the emulator, the player picks a save slot, SaveSlots swaps the save files and t
 real emulator with the launcher's original request.
 
 **ES-DE** is supported out of the box: setup finds your emulators from ES-DE's own configuration
-and writes `saveslots_*` alternative emulators into ES-DE, and the slot picker shows ES-DE's game
+and writes "SaveSlots: …" alternative emulators into ES-DE, and the slot picker shows ES-DE's game
 names and cover art.
 
 **Any other launcher** works too: point it at SaveSlots with the game (below). The first time

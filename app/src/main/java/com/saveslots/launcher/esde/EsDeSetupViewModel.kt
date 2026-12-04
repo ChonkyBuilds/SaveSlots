@@ -36,7 +36,7 @@ data class SystemUi(val name: String, val fullName: String, val romCount: Int, v
 /** One emulator ES-DE can launch for a system, offered through SaveSlots or not. */
 data class OptionUi(
     val profileId: String,
-    val label: String,                    // e.g. "saveslots_drastic"
+    val label: String,                    // e.g. "SaveSlots: DraStic (Standalone)"
     val title: String,                    // e.g. "DraStic (Standalone)"
     val appLabel: String,
     val note: String?,
@@ -50,7 +50,7 @@ data class OptionUi(
 
 /**
  * ES-DE's setup page and status ([EsDeSetup]): reads ES-DE's catalog and the ROMs folder, offers
- * each installed emulator ES-DE can launch as a `saveslots_*` launch option, and writes ES-DE's
+ * each installed emulator ES-DE can launch as a "SaveSlots: …" launch option, and writes ES-DE's
  * config. Where an emulator keeps saves isn't set here: ticking one uses (or makes, from
  * SaveSlots' guess) its emulator setup, which Setup → Emulators shows and changes.
  */
@@ -154,7 +154,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
         }
         return OptionUi(
             profileId = cand?.profileId ?: p!!.id,
-            label = p?.label ?: cand!!.esdeLabel,
+            label = cand?.esdeLabel ?: EsDeConfigWriter.label(p!!.sourceLabel),
             title = p?.sourceLabel ?: cand!!.sourceLabel,
             appLabel = cand?.appLabel ?: pkg,
             note = when (match) {
@@ -289,7 +289,13 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun writeConfig(takeMessage: Boolean = false, onWritten: ((String) -> Unit)? = null) = viewModelScope.launch {
         if (catalog == null) return@launch   // ES-DE couldn't be read; the page shows why
-        val result = runCatching { c.esde.config.write(c.launcherProfiles.allNow()) }.getOrElse { e ->
+        val result = runCatching {
+            // Labels follow the current naming; the writer renames ES-DE's references along.
+            val profiles = c.launcherProfiles.allNow()
+            val labels = EsDeConfigWriter.labels(profiles.filter { it.launcherId == MINE })
+            val current = profiles.map { p -> labels[p.id]?.takeIf { it != p.label }?.let { p.copy(label = it).also { c.launcherProfiles.upsert(it) } } ?: p }
+            c.esde.config.write(current)
+        }.getOrElse { e ->
             Log.e(TAG, "Writing ES-DE config failed", e)
             return@launch message("Could not write ES-DE configuration: ${e.message}")
         }

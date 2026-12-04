@@ -15,7 +15,7 @@ enum class MatchKind { EXACT, FORK, GENERIC }
 /** An installed app that can launch games of [system], with the ES-DE command to do it. */
 data class EmulatorCandidate(
     val system: String,
-    val slug: String,                     // unique within the system; ES-DE label is "saveslots_$slug"
+    val slug: String,                     // unique within the system: the launch option id is "$system/$slug"
     val sourceLabel: String,              // ES-DE command label, or app label for generic
     val command: String,                  // ES-DE launch command template for the real emulator
     val component: ComponentName,
@@ -26,7 +26,7 @@ data class EmulatorCandidate(
     val savesLike: String
 ) {
     val profileId get() = "$system/$slug"
-    val esdeLabel get() = "saveslots_$slug"
+    val esdeLabel get() = com.saveslots.launcher.esde.EsDeConfigWriter.label(sourceLabel)
 }
 
 data class InstalledApp(val packageName: String, val label: String)

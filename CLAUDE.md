@@ -27,7 +27,7 @@ SaveSlots is an Android app that adds PSP-style named save slots to any retro em
    emulator keeps each platform's saves) → launcher (ES-DE: its and the ROMs folders, then tick which
    detected emulators to offer per system, **Write ES-DE configuration**) → restart ES-DE. Later
    changes: open SaveSlots from the app drawer.
-2. In ES-DE, pick a `saveslots_*` alternative emulator for a system or a single game.
+2. In ES-DE, pick a "SaveSlots: …" alternative emulator for a system or a single game.
 3. Launching a game starts SaveSlots (relayed by ES-DE) → list of named slots next to the ES-DE cover art.
 4. Loading a slot: capture the live save into the active slot if it changed → write the chosen slot to
    the live location (an empty slot clears it) → relay ES-DE's launch intent to the real emulator.
@@ -281,12 +281,18 @@ is format 2 (`ConfigStore.VERSION`); a format 1 file restores only per-game trac
 `com.saveslots/.MainActivity`) and `es_systems.xml`. For each enabled launch option it adds:
 
 ```
-<command label="saveslots_drastic">%EMULATOR_SAVESLOTS% %ACTIVITY_CLEAR_TASK% %ACTIVITY_CLEAR_TOP% %DATA%=%ROMSAF%
+<command label="SaveSlots: DraStic (Standalone)">%EMULATOR_SAVESLOTS% %ACTIVITY_CLEAR_TASK% %ACTIVITY_CLEAR_TOP% %DATA%=%ROMSAF%
   %EXTRA_SS_PROFILE%=nds/drastic %EXTRA_ROM_PATH%=%ROM% %EXTRA_SS_LAUNCHER%=esde</command>
 ```
 
 i.e. ES-DE's own command for the emulator with `%EMULATOR_X%` → `%EMULATOR_SAVESLOTS%` and
-`%ANDROIDPACKAGE%` → the real package, plus our two extras. Merge rules: systems the user hasn't
+`%ANDROIDPACKAGE%` → the real package, plus our two extras. The label is `SaveSlots: ` + ES-DE's own label for the
+command (`EsDeConfigWriter.labels`, unique per system). ES-DE stores a chosen alternative emulator by
+label (`<altemulator>` per game, `<alternativeEmulator><label>` per system, in
+`ES-DE/gamelists/<system>/gamelist.xml`), so each write renames those references from the label the
+old file had and from the older `saveslots_<slug>` form (gamelist backed up once as
+`*.before-saveslots`). ES-DE saves its gamelists from memory when it quits, so a write while it runs
+may be undone; writing again after a restart fixes it. Merge rules: systems the user hasn't
 customized get a full copy of the bundled `<system>` marked `Managed by SaveSlots` (regenerated each
 write); user-customized systems are kept verbatim with only our commands swapped; a user-made file is
 backed up once as `*.before-saveslots`.

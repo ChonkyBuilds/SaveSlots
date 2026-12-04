@@ -11,7 +11,7 @@ import java.io.File
 
 /**
  * ES-DE, the built-in launcher integration: game names and cover art from its gamelists and
- * downloaded media, and SaveSlots' `saveslots_*` alternative emulators written into its
+ * downloaded media, and SaveSlots' "SaveSlots: …" alternative emulators written into its
  * custom_systems. (Setup's emulator discovery reads ES-DE's bundled catalog, [EsDeCatalog].)
  */
 class EsDeIntegration(
@@ -37,9 +37,12 @@ class EsDeIntegration(
             val result = withContext(Dispatchers.IO) { configWriter.write(esdeDir(), catalog(), mine) }
             return buildString {
                 append("Wrote ${result.commands} emulator option(s) for ${result.systems} system(s) to ${result.systemsFile.parent}. ")
+                if (result.relabeled > 0) append("Games and systems already set to a renamed option were updated " +
+                    "(${result.relabeled}). If ES-DE was open, write again after reopening it: it saves its " +
+                    "game lists when it quits. ")
                 if (result.backups.isNotEmpty()) append("Your previous files were backed up (${result.backups.joinToString { it.name }}). ")
                 append("\n\n**Quit and reopen ES-DE to apply.**\n\n")   // ** **: stands out (DialogText)
-                append("Then pick a saveslots_* entry as the alternative emulator for a system or game.")
+                append("Then pick a \"SaveSlots: …\" entry as the alternative emulator for a system or game.")
             }
         }
     }

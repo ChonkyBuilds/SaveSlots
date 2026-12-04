@@ -174,7 +174,7 @@ private fun EsDeSetupPage(
                     }
                     Text(
                         "Tick the emulators you want to launch through SaveSlots. Each becomes a " +
-                            "\"saveslots_…\" alternative emulator in ES-DE. Where each keeps its saves is " +
+                            "\"SaveSlots: …\" alternative emulator in ES-DE. Where each keeps its saves is " +
                             "set in Setup → Emulators, for every launcher.",
                         style = MaterialTheme.typography.bodySmall, color = TextSecondary
                     )
