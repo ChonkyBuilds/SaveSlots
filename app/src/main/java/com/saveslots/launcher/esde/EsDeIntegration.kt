@@ -1,7 +1,10 @@
 package com.saveslots.launcher.esde
 
+import android.content.Context
 import com.saveslots.data.db.LauncherProfileEntity
 import com.saveslots.data.model.GameInfo
+import com.saveslots.domain.EmulatorDefinitionLoader
+import com.saveslots.domain.InstalledApps
 import com.saveslots.launcher.LauncherConfig
 import com.saveslots.launcher.LauncherIntegration
 import com.saveslots.launcher.LauncherSettings
@@ -12,13 +15,15 @@ import java.io.File
 /**
  * ES-DE, the built-in launcher integration: game names and cover art from its gamelists and
  * downloaded media, and SaveSlots' "SaveSlots: …" alternative emulators written into its
- * custom_systems. (Setup's emulator discovery reads ES-DE's bundled catalog, [EsDeCatalog].)
+ * custom_systems. Its launch options come from the installed ES-DE's bundled catalog
+ * ([EsDeCatalog], [EsDeEmulatorDetector]): it's what ES-DE runs, so it must match that ES-DE.
  */
 class EsDeIntegration(
+    private val context: Context,
     /** ES-DE's folder and ROMs folder (AppPreferences.launcher("esde")). */
     private val settings: LauncherSettings,
-    /** ES-DE's bundled systems + find rules; throws if ES-DE isn't installed. */
-    private val catalog: () -> EsDeCatalog
+    definitions: EmulatorDefinitionLoader,
+    installedApps: InstalledApps
 ) : LauncherIntegration {
 
     override val id = EsDeConfigWriter.LAUNCHER_ID
@@ -26,6 +31,12 @@ class EsDeIntegration(
 
     private val metadataReader = EsDeMetadataReader { esdeDir().path }
     private val configWriter = EsDeConfigWriter()
+    private val loadedCatalog by lazy { EsDeCatalog.load(context) }
+
+    /** The installed ES-DE's bundled systems + find rules; throws if ES-DE isn't installed or can't be read. */
+    fun catalog(): EsDeCatalog = loadedCatalog
+
+    val detector = EsDeEmulatorDetector(context, definitions, installedApps)
 
     override suspend fun metadata(rom: File, system: String): GameInfo? = metadataReader.find(rom, system)
 
@@ -74,9 +85,6 @@ class EsDeIntegration(
         else dir.walkTopDown().maxDepth(3)
             .filter { it.isFile && ".${it.extension.lowercase()}" in extensions }
             .sortedBy { it.name.lowercase() }.toList()
-
-    /** Whether the written config is in the current form (has the launcher id); rewrite if not. */
-
 
     suspend fun esdeDir() = File(settings.get(KEY_DIR, DEFAULT_DIR))
     suspend fun romDir() = File(settings.get(KEY_ROM_DIR, DEFAULT_ROM_DIR))

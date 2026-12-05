@@ -27,7 +27,13 @@ are in [`CLAUDE.md`](../CLAUDE.md); launcher support in [`LAUNCHERS.md`](LAUNCHE
 .\dev.ps1 screenshot shot.png         # grab the device screen
 .\dev.ps1 reset                       # clear the app's DB and settings, like a reinstall (setup wizard runs; slots + config stay)
 .\dev.ps1 release                     # signed release APK, copied to the Desktop
+.\dev.ps1 platforms                   # regenerate the platform snapshot from the device's ES-DE
 ```
+
+`app/src/main/assets/platforms/platforms.json` (platform names, ROM extensions, emulator apps) is
+extracted from the ES-DE installed on the device (`es_systems.xml` + `es_find_rules.xml` in its
+APK). Regenerate it when a new ES-DE release adds systems or emulators, and keep
+`ES-DE-LICENSE.txt` (ES-DE's MIT notice) next to it.
 
 `-Rom <path>` and `-Profile <system/slug>` change the simulated launch; the profile must be enabled
 in SaveSlots' setup first. Test slot logic with fake games (`fixture`), never with real saves.

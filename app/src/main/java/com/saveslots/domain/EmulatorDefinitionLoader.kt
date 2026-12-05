@@ -117,7 +117,6 @@ class EmulatorDefinitionLoader(private val context: Context, private val userDir
                             optionalLabel = attr("optional")
                         ))
                     }
-                    "esde" -> error("<esde> is no longer supported: name apps by <app package=\"…\"/>")
                 }
             } else if (p.eventType == XmlPullParser.END_TAG && p.name == "layout") {
                 layout?.let(layouts::add)

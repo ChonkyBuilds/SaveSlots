@@ -87,7 +87,10 @@ interface LauncherIntegration {                     // launcher/LauncherIntegrat
 - **`config`** (optional): `isWritten()` and `write(profiles)`. `write` gets every launch option;
   write only yours (`launcherId == id`, see Launch options).
 - **`platforms` / `roms`** (optional): the Emulators page lists the platforms you have games for
-  first, and guesses and counts existing saves from your ROMs. Platforms are ES-DE's system names.
+  first, and guesses and counts existing saves from your ROMs. Platforms are ES-DE's system names;
+  `SaveSlotsApp.platforms` has every platform's name, ROM extensions and the emulator apps that run
+  it (`emulatorComponents`), from a bundled snapshot of ES-DE's systems, so you don't need ES-DE
+  installed for them.
 - **`setup`** (optional): see below.
 
 ### Setup: status row, page and wizard step

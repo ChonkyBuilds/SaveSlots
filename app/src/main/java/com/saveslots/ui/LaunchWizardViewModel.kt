@@ -11,7 +11,6 @@ import com.saveslots.SaveSlotsApp
 import com.saveslots.data.db.EmulatorSetupEntity
 import com.saveslots.data.db.LaunchRuleEntity
 import com.saveslots.data.model.LaunchRequest
-import com.saveslots.data.model.Platforms
 import com.saveslots.domain.SaveLocation
 import com.saveslots.launcher.LaunchRules
 import com.saveslots.launcher.LaunchTarget
@@ -79,17 +78,13 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val apps = withContext(Dispatchers.IO) { installedEmulatorCandidates() }
             // Any platform: an emulator SaveSlots doesn't know still works, with game-specific saves.
-            val known = (c.definitions.all().flatMap { it.systems } + Platforms.all).filter { it != "*" }.toSet()
-            val names = withContext(Dispatchers.IO) {
-                runCatching { c.esdeCatalog.systems.associate { it.name to it.fullName } }.getOrDefault(emptyMap())
-            }
-            // ES-DE's own system names count too (a user's custom systems).
-            val guess = guessSystem(rom, known + names.keys)
+            val known = (c.definitions.all().flatMap { it.systems } + c.platforms.all).filter { it != "*" }.toSet()
+            val guess = guessSystem(rom, known)
             _state.update {
                 it.copy(
                     loading = false, romName = rom.nameWithoutExtension, romFolder = rom.parent.orEmpty(),
                     apps = apps, systems = (known + listOfNotNull(guess)).sorted(), system = guess, wholeFolder = wholeFolder,
-                    systemNames = (known + listOfNotNull(guess)).associateWith { p -> names[p] ?: Platforms.displayName(p) }
+                    systemNames = (known + listOfNotNull(guess)).associateWith(c.platforms::displayName)
                 )
             }
         }
@@ -225,7 +220,7 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
     private fun installedEmulatorCandidates(): List<WizardApp> {
         val pm = getApplication<Application>().packageManager
         val defs = c.definitions.all()
-        return c.detector.installedApps().mapNotNull { app ->
+        return c.installedApps.all().mapNotNull { app ->
             val def = defs.firstOrNull { it.app(app.packageName) != null }
             val component: String = def?.app(app.packageName)?.component ?: run {
                 // The activity that opens files (what a launcher's VIEW intent reaches), else the app's main one.
@@ -243,17 +238,21 @@ class LaunchWizardViewModel(app: Application) : AndroidViewModel(app) {
     private fun guessSystem(rom: File, known: Set<String>): String? {
         val folder = rom.parentFile?.name?.lowercase().orEmpty()
         if (folder in known) return folder
-        return EXTENSION_SYSTEMS[rom.extension.lowercase()]
+        val ext = rom.extension.lowercase()
+        return PREFERRED_SYSTEMS[ext] ?: c.platforms.soleOwner(ext)
     }
 
     private companion object {
         const val CUSTOM_DEFINITION = "custom"
-        val EXTENSION_SYSTEMS = mapOf(
-            "gb" to "gb", "gbc" to "gbc", "gba" to "gba", "nds" to "nds", "3ds" to "n3ds", "cci" to "n3ds",
-            "cxi" to "n3ds", "nes" to "nes", "fds" to "fds", "sfc" to "snes", "smc" to "snes", "n64" to "n64",
-            "z64" to "n64", "v64" to "n64", "md" to "genesis", "gen" to "genesis", "sms" to "mastersystem",
-            "gg" to "gamegear", "pce" to "pcengine", "vb" to "virtualboy", "ngp" to "ngp", "ngc" to "ngpc",
-            "ws" to "wonderswan", "wsc" to "wonderswancolor", "lnx" to "atarilynx", "a26" to "atari2600"
+        /**
+         * The likeliest platform for extensions several platforms accept (regional variants,
+         * cores that run several systems). An extension only one platform accepts needs no entry.
+         */
+        val PREFERRED_SYSTEMS = mapOf(
+            "gb" to "gb", "gbc" to "gbc", "nes" to "nes", "fds" to "fds", "sfc" to "snes", "smc" to "snes",
+            "n64" to "n64", "z64" to "n64", "v64" to "n64", "md" to "genesis", "gen" to "genesis",
+            "sms" to "mastersystem", "gg" to "gamegear", "pce" to "pcengine", "ngp" to "ngp", "ngc" to "ngpc",
+            "ws" to "wonderswan", "lnx" to "atarilynx"
         )
     }
 }

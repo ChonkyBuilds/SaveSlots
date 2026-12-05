@@ -7,7 +7,6 @@ import androidx.lifecycle.viewModelScope
 import com.saveslots.SaveSlotsApp
 import com.saveslots.data.db.EmulatorSetupEntity
 import com.saveslots.data.model.EmulatorDefinition
-import com.saveslots.data.model.Platforms
 import com.saveslots.domain.InstalledApp
 import com.saveslots.domain.LocationGuess
 import com.saveslots.domain.RomIdentity
@@ -71,7 +70,6 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
     private var apps: List<InstalledApp> = emptyList()
     private var inUse: Set<String> = emptySet()
     private var roms: Map<String, List<File>> = emptyMap()
-    private var fullNames: Map<String, String> = emptyMap()
     /** Per platform + package: each layout's default location and the guess. Computed off the main thread. */
     private val locationInfo = mutableMapOf<Pair<String, String>, Pair<List<SaveLocation>, LocationGuess>>()
     private val detected = mutableMapOf<Pair<String, String>, String>()
@@ -91,10 +89,9 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(loading = true) }
         withContext(Dispatchers.IO) {
             c.definitions.invalidate()
-            apps = c.detector.installedApps()
+            apps = c.installedApps.all()
             inUse = c.launchers.all.flatMap { runCatching { it.platforms() }.getOrDefault(emptySet()) }.toSet()
             roms = inUse.associateWith { p -> c.launchers.all.flatMap { runCatching { it.roms(p) }.getOrDefault(emptyList()) } }
-            fullNames = runCatching { c.esdeCatalog.systems.associate { it.name to it.fullName } }.getOrDefault(emptyMap())
         }
         _state.update { it.copy(loading = false, apps = apps, problems = c.definitions.problems()) }
         rebuild()
@@ -121,7 +118,7 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
             }.sortedWith(compareBy({ !it.setUp }, { it.appLabel.lowercase() }))
             PlatformUi(p, name(p), roms[p]?.size ?: 0, rows)
         }
-        val addable = (inUse + rowsByPlatform.keys + Platforms.all).sortedWith(compareBy({ it !in inUse }, { name(it).lowercase() }))
+        val addable = (inUse + rowsByPlatform.keys + c.platforms.all).sortedWith(compareBy({ it !in inUse }, { name(it).lowercase() }))
         _state.update {
             it.copy(platforms = platforms, hiddenPlatforms = rowsByPlatform.size - shown.size,
                 addPlatforms = addable.map { p -> p to name(p) })
@@ -133,7 +130,7 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun name(platform: String) = fullNames[platform] ?: Platforms.displayName(platform)
+    private fun name(platform: String) = c.platforms.displayName(platform)
 
     private fun row(platform: String, pkg: String, label: String?, setup: EmulatorSetupEntity?): EmulatorRowUi {
         val savesLike = setup?.savesLike ?: pkg

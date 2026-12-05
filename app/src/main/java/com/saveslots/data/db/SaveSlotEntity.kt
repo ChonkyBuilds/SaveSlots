@@ -95,7 +95,7 @@ data class LauncherProfileEntity(
     val sourceLabel: String,         // what it was derived from, e.g. "DraStic (Standalone)"
     val command: String,             // the launcher's command for the real emulator, unmodified
     val targetComponent: String,     // flattened ComponentName of the real emulator activity
-    val matchKind: String,           // MatchKind name: how the emulator was found
+    val matchKind: String,           // how the launcher found the emulator (its own terms, e.g. ES-DE's EXACT/FORK/GENERIC)
     val savesLike: String            // see EmulatorSetupEntity.savesLike
 ) {
     val packageName get() = targetComponent.substringBefore('/')

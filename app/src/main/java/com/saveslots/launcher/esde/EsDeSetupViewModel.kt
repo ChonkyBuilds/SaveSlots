@@ -8,9 +8,7 @@ import com.saveslots.SaveSlotsApp
 import com.saveslots.data.db.EmulatorSetupEntity
 import com.saveslots.data.db.LauncherProfileEntity
 import com.saveslots.data.model.EmulatorDefinition
-import com.saveslots.domain.EmulatorCandidate
 import com.saveslots.domain.InstalledApp
-import com.saveslots.domain.MatchKind
 import com.saveslots.domain.RomIdentity
 import com.saveslots.domain.SaveResolveException
 import kotlinx.coroutines.Dispatchers
@@ -84,15 +82,15 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
         val esdeDir = c.esde.esdeDir().path
         val romDir = c.esde.romDir().path
         val problem = withContext(Dispatchers.IO) {
-            val cat = runCatching { c.esdeCatalog }.getOrElse {
+            val cat = runCatching { c.esde.catalog() }.getOrElse {
                 Log.e(TAG, "Reading ES-DE failed", it)
                 return@withContext "ES-DE (org.es_de.frontend) is not installed or could not be read."
             }
             catalog = cat
-            val apps = c.detector.installedApps()
+            val apps = c.installedApps.all()
             roms = c.esde.romsBySystem()
             candidates = cat.systems.filter { it.name in roms }
-                .associate { it.name to c.detector.detect(cat, it, apps) }
+                .associate { it.name to c.esde.detector.detect(cat, it, apps) }
             candidates.forEach { (sys, list) ->
                 Log.e(TAG, "Detected $sys (${roms[sys]?.size} ROMs): " + list.joinToString {
                     "${it.esdeLabel}=${it.match}:${it.component.flattenToShortString()}:${it.definition?.id}"
@@ -129,7 +127,7 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
             val options = cands.map { cand -> option(cand, profiles[cand.profileId], setups) } +
                 extra.map { option(null, it, setups) }
             if (options.isEmpty()) null
-            else SystemUi(sys.name, sys.fullName, roms[sys.name]!!.size, options)
+            else SystemUi(sys.name, c.platforms.displayName(sys.name), roms[sys.name]!!.size, options)
         }
         _state.update { it.copy(systems = systems) }
     }
@@ -207,11 +205,11 @@ class EsDeSetupViewModel(app: Application) : AndroidViewModel(app) {
         val sys = cat.system(system) ?: return@launch
         val taken = (candidates[system].orEmpty().map { it.slug } +
             mine().filter { it.platform == system }.map { it.id.substringAfter('/') }).toSet()
-        val cand = withContext(Dispatchers.IO) { c.detector.resolveApp(cat, sys, pkg, taken) }
+        val cand = withContext(Dispatchers.IO) { c.esde.detector.resolveApp(cat, sys, pkg, taken) }
             ?: return@launch message("That app doesn't declare that it can open ROM files, so ES-DE can't launch it.")
         enable(cand)
         _state.update { it.copy(needsWrite = true) }
-        message("Added ${cand.appLabel} to ${sys.fullName} as ${cand.esdeLabel} (${cand.match.name.lowercase()} match).")
+        message("Added ${cand.appLabel} to ${c.platforms.displayName(system)} as ${cand.esdeLabel} (${cand.match.name.lowercase()} match).")
     }
 
     /** Count how many of the system's ROMs already have a save where [setup] looks. */

@@ -79,6 +79,59 @@ function Inspect {
     & $Adb shell find /storage/emulated/0/SaveSlots/saves -type f
 }
 
+# Regenerate app/src/main/assets/platforms/platforms.json from the ES-DE installed on the device:
+# its bundled es_systems.xml + es_find_rules.xml (system names, extensions, emulator packages).
+# SaveSlots ships this snapshot so nothing outside launcher/esde needs ES-DE installed.
+# ES-DE is MIT-licensed; its notice is in ES-DE-LICENSE.txt next to the snapshot.
+function Platforms {
+    $apkPath = ((& $Adb shell pm path org.es_de.frontend) | Select-Object -First 1) -replace '^package:', ''
+    if (-not $apkPath) { throw "ES-DE (org.es_de.frontend) is not installed on the device" }
+    $version = ((& $Adb shell dumpsys package org.es_de.frontend) | Select-String 'versionName=(\S+)' | Select-Object -First 1).Matches[0].Groups[1].Value
+    $apk = Join-Path $env:TEMP "esde-platforms.apk"
+    Adb pull $apkPath.Trim() $apk | Out-Null
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($apk)
+    function Read-Entry($name) {
+        $r = New-Object IO.StreamReader($zip.GetEntry("assets/systems/android/$name").Open())
+        try { [xml]$r.ReadToEnd() } finally { $r.Close() }
+    }
+    try { $systems = Read-Entry "es_systems.xml"; $rules = Read-Entry "es_find_rules.xml" } finally { $zip.Dispose(); Remove-Item $apk }
+
+    function Q([string]$s) { '"' + ($s.Replace('\', '\\').Replace('"', '\"')) + '"' }
+    function Arr($items) { '[' + (($items | ForEach-Object { Q $_ }) -join ', ') + ']' }
+    $lines = @()
+    foreach ($sys in $systems.systemList.system) {
+        $ext = @($sys.extension.Split(' ') | Where-Object { $_ } | ForEach-Object { $_.TrimStart('.').ToLower() } | Where-Object { $_ } | Select-Object -Unique)
+        $emus = @($sys.command | ForEach-Object {
+            $text = if ($_ -is [string]) { $_ } else { $_.'#text' }
+            if ($text -match '%EMULATOR_([A-Za-z0-9_-]+)%') { '{"label": ' + (Q $_.label) + ', "emulator": ' + (Q $Matches[1]) + '}' }
+        })
+        $lines += '    {"name": ' + (Q $sys.name) + ', "fullName": ' + (Q $sys.fullname) + ', "extensions": ' + (Arr $ext) +
+            ', "commands": [' + ($emus -join ', ') + ']}'
+    }
+    $emulators = @()
+    foreach ($emu in $rules.ruleList.emulator) {
+        $entries = @($emu.rule | Where-Object { $_.type -eq 'androidpackage' } | ForEach-Object { $_.entry })
+        if ($entries.Count) { $emulators += '    ' + (Q $emu.name) + ': ' + (Arr $entries) }
+    }
+    $json = @"
+{
+  "credit": "Extracted from ES-DE $version (https://es-de.org): its bundled es_systems.xml and es_find_rules.xml. ES-DE is released under the MIT License, Copyright (c) 2024-2026 Northwestern Software AB, (c) 2020-2024 Leon Styhre, (c) 2014 Alec Lofquist; see ES-DE-LICENSE.txt. Regenerate with: dev.ps1 platforms",
+  "esdeVersion": "$version",
+  "systems": [
+$($lines -join ",`n")
+  ],
+  "emulators": {
+$($emulators -join ",`n")
+  }
+}
+"@
+    $out = Join-Path $PSScriptRoot "app/src/main/assets/platforms/platforms.json"
+    New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
+    [IO.File]::WriteAllText($out, $json + "`n", (New-Object Text.UTF8Encoding $false))
+    Write-Host "Wrote $out ($($lines.Count) systems, $($emulators.Count) emulators, ES-DE $version)"
+}
+
 function Logs {
     $appPid = (& $Adb shell pidof -s $Pkg) 2>$null
     if ($appPid) {
@@ -103,6 +156,7 @@ switch ($Command) {
     "run"     { Install; Grant; Launch }
     "logs"    { Logs }
     "inspect" { Inspect }
+    "platforms" { Platforms }
     "reset"   { Adb shell pm clear $Pkg; Grant }   # wipe DB + DataStore; slots stay in SaveSlots/saves
     "stop"    { Adb shell am force-stop $Pkg }
     "screenshot" {
@@ -126,6 +180,7 @@ Usage: .\dev.ps1 <command> [args] [-Rom <path>] [-Profile <system/slug>]
   launch                  Simulate ES-DE launching a game through a saveslots_* profile
   fixture / unfixture     Create / remove a fake DS game with DraStic saves
   inspect                 List SaveSlots' stored slot files
+  platforms               Regenerate the platform snapshot from the device's ES-DE
   logs                    Stream app logcat (or crashes if not running)
   reset                   Clear app data (DB, prefs); slots in SaveSlots/saves are kept
   stop                    Force-stop the app

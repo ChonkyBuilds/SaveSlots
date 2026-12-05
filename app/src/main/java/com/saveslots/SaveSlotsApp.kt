@@ -8,15 +8,15 @@ import com.saveslots.data.preferences.AppPreferences
 import com.saveslots.data.repository.ConfigStore
 import com.saveslots.data.repository.EmulatorSetups
 import com.saveslots.data.repository.SlotStore
+import com.saveslots.data.model.Platforms
 import com.saveslots.domain.EmulatorDefinitionLoader
-import com.saveslots.domain.EmulatorDetector
+import com.saveslots.domain.InstalledApps
 import com.saveslots.domain.EmulatorLauncher
 import com.saveslots.domain.SaveLocationGuesser
 import com.saveslots.launcher.LaunchRules
 import com.saveslots.launcher.LaunchTargets
 import com.saveslots.launcher.LauncherIntegration
 import com.saveslots.launcher.Launchers
-import com.saveslots.launcher.esde.EsDeCatalog
 import com.saveslots.launcher.esde.EsDeIntegration
 import com.saveslots.domain.SaveSetManager
 import com.saveslots.domain.saveinfo.SaveInfoService
@@ -45,7 +45,9 @@ class SaveSlotsApp : Application() {
     val launcherProfiles by lazy { database.launcherProfileDao() }
     val config by lazy { ConfigStore(database, prefs) }
     val definitions by lazy { EmulatorDefinitionLoader(this) { File(rootDir, "emulators") } }
-    val detector by lazy { EmulatorDetector(this, definitions) }
+    val installedApps by lazy { InstalledApps(this) }
+    /** Platform names, extensions and emulator apps (a bundled snapshot of ES-DE's systems). */
+    val platforms by lazy { Platforms.load(this) }
     val saveSets by lazy { SaveSetManager() }
     val locationGuesser by lazy { SaveLocationGuesser(saveSets) }
     /** How each emulator app keeps each platform's saves (Setup → Emulators), for every launcher. */
@@ -53,11 +55,8 @@ class SaveSlotsApp : Application() {
     val saveInfo by lazy { SaveInfoService() }
     val emulatorLauncher by lazy { EmulatorLauncher() }
 
-    /** Parsed lazily: reading ES-DE's APK takes a moment and fails if ES-DE isn't installed. */
-    val esdeCatalog: EsDeCatalog by lazy { EsDeCatalog.load(this) }
-
     /** The built-in launcher integration (setup writes its config). */
-    val esde by lazy { EsDeIntegration(prefs.launcher("esde")) { esdeCatalog } }
+    val esde by lazy { EsDeIntegration(this, prefs.launcher("esde"), definitions, installedApps) }
 
     /** Every launcher integration, asked in order (docs/LAUNCHERS.md). Add new ones here. */
     val launchers by lazy { Launchers(listOf<LauncherIntegration>(esde)) }

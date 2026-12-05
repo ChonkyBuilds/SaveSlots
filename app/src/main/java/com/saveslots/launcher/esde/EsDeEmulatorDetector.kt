@@ -1,4 +1,4 @@
-package com.saveslots.domain
+package com.saveslots.launcher.esde
 
 import android.content.ComponentName
 import android.content.Context
@@ -6,8 +6,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import com.saveslots.data.model.EmulatorDefinition
-import com.saveslots.launcher.esde.EsDeCatalog
-import com.saveslots.launcher.esde.EsDeSystem
+import com.saveslots.domain.EmulatorDefinitionLoader
+import com.saveslots.domain.InstalledApp
+import com.saveslots.domain.InstalledApps
 
 /** How a launch option's emulator was found: from ES-DE's rules (EXACT, FORK) or by file type (GENERIC). */
 enum class MatchKind { EXACT, FORK, GENERIC }
@@ -26,35 +27,26 @@ data class EmulatorCandidate(
     val savesLike: String
 ) {
     val profileId get() = "$system/$slug"
-    val esdeLabel get() = com.saveslots.launcher.esde.EsDeConfigWriter.label(sourceLabel)
+    val esdeLabel get() = EsDeConfigWriter.label(sourceLabel)
 }
 
-data class InstalledApp(val packageName: String, val label: String)
-
 /**
- * Works out how to launch installed apps, in order of confidence:
+ * Which of ES-DE's commands for a system the installed apps can run (the ES-DE setup page's
+ * launch options), in order of confidence:
  *  1. EXACT   — the app is named in ES-DE's find rules: use ES-DE's command.
  *  2. FORK    — the app contains an activity class ES-DE's rules name (e.g. a renamed Azahar
  *               build still has org.citra.citra_emu.activities.EmulationActivity).
  *  3. GENERIC — the app declares it can VIEW a content:// file ("Open with"): send the ROM URI.
  */
-class EmulatorDetector(
-    private val context: Context,
-    private val definitions: EmulatorDefinitionLoader
+class EsDeEmulatorDetector(
+    context: Context,
+    private val definitions: EmulatorDefinitionLoader,
+    private val installedApps: InstalledApps
 ) {
     private val pm = context.packageManager
 
     companion object {
         const val GENERIC_COMMAND = "%EMULATOR_GENERIC% %ACTION%=android.intent.action.VIEW %DATA%=%ROMSAF%"
-    }
-
-    fun installedApps(): List<InstalledApp> {
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return pm.queryIntentActivities(launcher, 0)
-            .map { InstalledApp(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
-            .filter { it.packageName != context.packageName }
-            .distinctBy { it.packageName }
-            .sortedBy { it.label.lowercase() }
     }
 
     /** All EXACT and FORK candidates for [system]. */
@@ -117,9 +109,7 @@ class EmulatorDetector(
         pm.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES).activities?.map { it.name }?.toSet()
     }.getOrNull().orEmpty()
 
-    private fun appLabel(pkg: String): String = runCatching {
-        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-    }.getOrDefault(pkg)
+    private fun appLabel(pkg: String) = installedApps.label(pkg)
 
     /** "DraStic (Standalone)" -> "drastic"; on a clash within the system keep the full label. */
     private fun assignSlugs(list: List<EmulatorCandidate>, taken: Set<String> = emptySet()): List<EmulatorCandidate> {

@@ -12,6 +12,7 @@ Studio's bundled JDK, since this Gradle/AGP version needs Java 17+). See `docs/D
 .\dev.ps1 launch                      # simulate ES-DE launching through profile nds/drastic
 .\dev.ps1 inspect                     # list SaveSlots' stored slot files
 .\dev.ps1 screenshot shot.png         # grab the device screen
+.\dev.ps1 platforms                   # regenerate assets/platforms/platforms.json from the device's ES-DE
 ```
 
 Use `-Rom` and `-Profile <system/slug>` to change the simulated launch (the profile must be enabled
@@ -43,7 +44,7 @@ app/src/main/
 │   ├── MainActivity.kt              # Parses a launch (LaunchContract); null → setup
 │   ├── data/
 │   │   ├── db/                      # Room: games, save_slots, emulator_setups, launcher_profiles, launch_rules
-│   │   ├── model/                   # EmulatorDefinition (apps, save layouts), Platforms (names), LaunchRequest, GameInfo
+│   │   ├── model/                   # EmulatorDefinition (apps, save layouts), Platforms (assets/platforms snapshot), LaunchRequest, GameInfo
 │   │   ├── preferences/AppPreferences.kt   # DataStore: root and slot dirs, launch delay, sort, setup flags, launcher settings
 │   │   └── repository/
 │   │       ├── SlotStore.kt         # Slot folder (source of truth) + DB index, sync, folder changes
@@ -58,11 +59,12 @@ app/src/main/
 │   │   ├── LaunchTargets.kt         # A launch → LaunchTarget (platform, app) via launch option or rule
 │   │   └── esde/                    # Built-in ES-DE integration: EsDeIntegration (+ ROM scan), EsDeSetup +
 │   │                                #   EsDeSetupViewModel (its setup page: folders, launch options, Write), EsDeCatalog
-│   │                                #   (es_systems/es_find_rules from the APK), EsDeConfigWriter
+│   │                                #   (es_systems/es_find_rules from the installed APK), EsDeEmulatorDetector
+│   │                                #   (installed apps → ES-DE commands: EXACT / FORK / GENERIC), EsDeConfigWriter
 │   │                                #   (custom_systems), EsDeMetadataReader (gamelist + media)
 │   ├── util/Paths.kt                # content:// URI → /storage path (pickers, launch data)
 │   ├── domain/
-│   │   ├── EmulatorDetector.kt      # Installed apps → ES-DE launch candidates (EXACT / FORK / GENERIC)
+│   │   ├── InstalledApps.kt         # Apps with a launcher icon (emulator pickers)
 │   │   ├── EmulatorDefinitionLoader.kt  # Save definitions: assets/emulators + user dir, by package; validated
 │   │   ├── RomIdentity.kt           # {variables} for a ROM: built-ins, then RomReaders
 │   │   ├── RomReaders.kt            # Variables read from ROM files (3DS title ID…), per platform
@@ -140,8 +142,17 @@ app/src/main/
   prefixed `<id>:`.
 - **Launcher id** (`SS_LAUNCHER`): launches name the integration that wrote their launch options
   (ES-DE: `esde`), and metadata is asked of it alone; without it, every integration in order.
-- **ES-DE launch options come from ES-DE's knowledge.** Its bundled config says how to launch;
-  the detector matches installed apps to ES-DE commands: EXACT (package in find rules), FORK
+- **Platforms** (`Platforms`, `SaveSlotsApp.platforms`): ids, display names, ROM extensions and
+  the emulator apps per platform come from `assets/platforms/platforms.json`, a snapshot of ES-DE's
+  bundled `es_systems.xml` + `es_find_rules.xml` made at development time (`dev.ps1 platforms`,
+  from the device's ES-DE; ES-DE is MIT, its notice is `ES-DE-LICENSE.txt` next to it, and the
+  JSON's `credit` names the version). Nothing outside `launcher/esde/` needs ES-DE installed.
+  Regional variants ES-DE names alike get the region from their id ("Sega Mega Drive (Japan)").
+  The launch wizard guesses a platform from the folder name, else the extension
+  (`PREFERRED_SYSTEMS` for shared ones like `.gb`, else the one platform that accepts it).
+- **ES-DE launch options come from the installed ES-DE.** Its bundled config says how to launch
+  (read live, `EsDeCatalog`: the managed `<system>` copies must match the ES-DE that reads them);
+  `EsDeEmulatorDetector` matches installed apps to ES-DE commands: EXACT (package in find rules), FORK
   (unknown package containing an activity class a rule names, e.g. a renamed Azahar build —
   packages ES-DE knows are never treated as forks), GENERIC (app declares it can VIEW a content://
   file). Where saves are is never taken from ES-DE.
@@ -187,8 +198,7 @@ app/src/main/
   (folder bases only, resolved at launch); any other is asked of the `RomReaders` for the
   platform (3DS: `{titleId}`, `{titleIdLow}`, `{extdataId}` from the NCSD/NCCH header at 0x108 /
   0x118). Definitions are validated at load (unknown variables, layouts, apps); a bad one is left
-  out and listed on the Emulators page. Platforms are ES-DE's system names (`Platforms` has display
-  names). The format is documented at the top of `assets/emulators/drastic.xml`; files in
+  out and listed on the Emulators page. Platforms are ES-DE's system names (`Platforms`). The format is documented at the top of `assets/emulators/drastic.xml`; files in
   `{SaveSlots folder}/emulators/` (default `/storage/emulated/0/SaveSlots/emulators/`) override or add definitions.
 - **Game identity** = system + ROM file name (`games.gameKey`, e.g. `nds/Game (USA).nds`).
 - **Sync uses content hashes, not timestamps.** Each slot stores the SHA-256 of its save set.
