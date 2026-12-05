@@ -296,7 +296,10 @@ backed up once as `*.before-saveslots`.
 Facts verified on device:
 - A custom system entry **replaces** the bundled one, so the whole `<system>` must be copied.
 - ES-DE passes `%ROMSAF%` URIs **without** URI grants; emulators read them via their own persisted
-  ROM-folder access. Never add `FLAG_GRANT_*` when forwarding (we hold no grant → SecurityException).
+  ROM-folder access. Daijishou passes its `{file.uri}` **with** `FLAG_GRANT_READ_URI_PERMISSION`
+  (flg 0x14008001), and emulators may depend on it (DraStic without it: Permission Denial).
+  `EmulatorLauncher.forward` passes grant flags on exactly as received; never add one we weren't
+  given (we hold no grant → SecurityException).
 - ES-DE only reads custom_systems at startup; restart it after changes.
 - ES-DE on Android has no `%SYSTEM%` variable; the system is part of the launch option id.
 - Not every ES-DE command has `%ACTIVITY_CLEAR_TASK%` (melonDS doesn't). Without it, launching while

@@ -16,8 +16,10 @@ class EmulatorLauncher {
 
     companion object {
         private const val TAG = "SaveSlots"
+        /** Kept from the launcher's intent; the grant flags only when it sent them (see [forward]). */
         private const val FORWARDED_FLAGS =
-            Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
         /** Enables [isRunning]; run once from a PC. */
         const val GRANT_COMMAND = "adb shell \"pm grant com.saveslots android.permission.DUMP; " +
@@ -68,9 +70,11 @@ class EmulatorLauncher {
      * builds it from its own command for that emulator), so action, data, extras and flags are
      * already right; only the component changes and our own extras are removed.
      *
-     * ES-DE's ROM URIs (%ROMSAF%) carry no URI grant: each emulator reads them through the
-     * persisted ROM-folder access it obtained during its own setup. So we must not add grant
-     * flags either — we hold no grant, and asking to pass one on throws SecurityException.
+     * URI grants are passed on exactly as received. ES-DE's ROM URIs (%ROMSAF%) carry none: each
+     * emulator reads them through the persisted ROM-folder access it obtained during its own
+     * setup, and adding a grant we don't hold throws SecurityException. Daijishou grants read
+     * access with its URIs (it holds the folder access, the emulator may not); SaveSlots then
+     * holds that grant and passes it on, or the emulator can't open the ROM (verified on device).
      */
     fun forward(context: Context, original: Intent, targetComponent: String) {
         val target = ComponentName.unflattenFromString(targetComponent)
