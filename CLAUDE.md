@@ -13,6 +13,7 @@ Studio's bundled JDK, since this Gradle/AGP version needs Java 17+). See `docs/D
 .\dev.ps1 inspect                     # list SaveSlots' stored slot files
 .\dev.ps1 screenshot shot.png         # grab the device screen
 .\dev.ps1 platforms                   # regenerate assets/platforms/platforms.json from the device's ES-DE
+.\dev.ps1 daijishou                   # regenerate assets/daijishou/platforms.json from Daijishō's GitHub repo
 ```
 
 Use `-Rom` and `-Profile <system/slug>` to change the simulated launch (the profile must be enabled
@@ -57,6 +58,8 @@ app/src/main/
 │   │   ├── LauncherSettings.kt      # An integration's own settings (DataStore launcher.<id>.*, in the config file)
 │   │   ├── LaunchRules.kt           # ROM / folder → platform + app for launches without SS_PROFILE (wizard)
 │   │   ├── LaunchTargets.kt         # A launch → LaunchTarget (platform, app) via launch option or rule
+│   │   ├── daijishou/               # Daijishō: DaijishouCatalog (assets/daijishou snapshot of its platform files),
+│   │   │                            #   DaijishouPlatformWriter ("… (SaveSlots)" platform files to import), setup page
 │   │   └── esde/                    # Built-in ES-DE integration: EsDeIntegration (+ ROM scan), EsDeSetup +
 │   │                                #   EsDeSetupViewModel (its setup page: folders, launch options, Write), EsDeCatalog
 │   │                                #   (es_systems/es_find_rules from the installed APK), EsDeEmulatorDetector
@@ -140,6 +143,27 @@ app/src/main/
   `LauncherSettings` (`prefs.launcher(id)`, keys `launcher.<id>.<key>`, exported to the config file
   automatically; ES-DE: `dir`, `romDir`). Its launch options carry `launcherId = id`; ids of non-ES-DE integrations are
   prefixed `<id>:`.
+- **Daijishō** (`launcher/daijishou/`): launch options are Daijishō's own players
+  (`assets/daijishou/platforms.json`, a snapshot of its GitHub repo's `platforms/` made with
+  `dev.ps1 daijishou`; MIT, `DAIJISHOU-LICENSE.txt` next to it) whose app is installed, ids
+  `daijishou:<daijishō platform>/<player id>`; a bare RetroArch core (`-e LIBRETRO melonds`) is
+  rewritten to its core file so `{core}` resolves. Write puts `{root}/daijishou/SaveSlots-<id>.json`
+  per platform, in the page's mode (`launcher.daijishou.mode`, `DaijishouPlatformWriter.Mode`):
+  SEPARATE (default) = Daijishō's platform with uniqueId `saveslots.<id>`, name "… (SaveSlots)",
+  shortname `ss-<shortname>`, only our players (never replaces the user's, untouched by Daijishō's
+  platform updates; the user adds the ROM folder under Paths, a SAF grant only they can give);
+  REPLACE (the page warns first) = Daijishō's own platform file, same id, our players appended so
+  the default player stays Daijishō's (erases the user's own changes to that platform; a Daijishō
+  platform update drops our players). Our players: uniqueId `saveslots.<player id>`, `-n` →
+  SaveSlots, + our three extras, killPackageProcesses off. Replace on re-import keeps folders,
+  games and stats (verified for SEPARATE). The user picks a SaveSlots player per game (Edit item →
+  Custom player) or platform. A file whose mode changed or that is no longer written: a REPLACE
+  one gets `Daijishou-<id>.json` (the snapshot's file, to import back), a SEPARATE one is named
+  for deletion in Daijishō (the write message says so). All of a path's games appear; sync only
+  adds games, never removes them.
+  Daijishō ids that differ from ES-DE's map to
+  ES-DE names (`DaijishouCatalog.ES_DE_NAMES`: 3ds → n3ds…) so slots are shared across launchers.
+  No metadata: Daijishō's media is in its private storage.
 - **Launcher id** (`SS_LAUNCHER`): launches name the integration that wrote their launch options
   (ES-DE: `esde`), and metadata is asked of it alone; without it, every integration in order.
 - **Platforms** (`Platforms`, `SaveSlotsApp.platforms`): ids, display names, ROM extensions and

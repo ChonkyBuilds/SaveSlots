@@ -17,6 +17,7 @@ import com.saveslots.launcher.LaunchRules
 import com.saveslots.launcher.LaunchTargets
 import com.saveslots.launcher.LauncherIntegration
 import com.saveslots.launcher.Launchers
+import com.saveslots.launcher.daijishou.DaijishouIntegration
 import com.saveslots.launcher.esde.EsDeIntegration
 import com.saveslots.domain.SaveSetManager
 import com.saveslots.domain.saveinfo.SaveInfoService
@@ -59,7 +60,9 @@ class SaveSlotsApp : Application() {
     val esde by lazy { EsDeIntegration(this, prefs.launcher("esde"), definitions, installedApps) }
 
     /** Every launcher integration, asked in order (docs/LAUNCHERS.md). Add new ones here. */
-    val launchers by lazy { Launchers(listOf<LauncherIntegration>(esde)) }
+    val launchers by lazy {
+        Launchers(listOf<LauncherIntegration>(esde, DaijishouIntegration(this, prefs.launcher("daijishou")) { rootDir }))
+    }
 
     /** What launches that name no profile play (other launchers; set by the launch wizard). */
     val launchRules by lazy { LaunchRules(database.launchRuleDao()) }

@@ -132,6 +132,30 @@ $($emulators -join ",`n")
     Write-Host "Wrote $out ($($lines.Count) systems, $($emulators.Count) emulators, ES-DE $version)"
 }
 
+# Daijisho's platform files (its GitHub repository, MIT) as one bundled asset: the Daijisho
+# integration builds SaveSlots' platforms and players from them (launcher/daijishou).
+function Daijishou {
+    $repo = "TapiocaFox/Daijishou"
+    $sha = (Invoke-RestMethod "https://api.github.com/repos/$repo/commits/main").sha
+    # Parenthesized: PowerShell 5.1 passes a REST array down the pipeline as one object.
+    $files = (Invoke-RestMethod "https://api.github.com/repos/$repo/contents/platforms?ref=$sha") |
+        Where-Object { $_.name -like "*.json" -and $_.name -ne "index.json" } | Sort-Object name
+    $raw = foreach ($f in $files) {
+        $text = (Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/$repo/$sha/platforms/$($f.name)").Content
+        $null = $text | ConvertFrom-Json   # each must be valid JSON
+        $text.Trim()
+    }
+    $credit = "Platform files of Daijisho (https://github.com/$repo, platforms/ at commit $sha). Daijisho is released under the MIT License, Copyright (c) 2022 TapiocaFox (Yves Chen); see DAIJISHOU-LICENSE.txt. Regenerate with: dev.ps1 daijishou"
+    $json = "{`n  `"credit`": `"$credit`",`n  `"commit`": `"$sha`",`n  `"platforms`": [`n" + ($raw -join ",`n") + "`n  ]`n}`n"
+    $dir = Join-Path $PSScriptRoot "app/src/main/assets/daijishou"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $out = Join-Path $dir "platforms.json"
+    [IO.File]::WriteAllText($out, $json, (New-Object Text.UTF8Encoding $false))
+    $license = (Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/$repo/$sha/LICENSE.MD").Content
+    [IO.File]::WriteAllText((Join-Path $dir "DAIJISHOU-LICENSE.txt"), $license, (New-Object Text.UTF8Encoding $false))
+    Write-Host "Wrote $out ($($raw.Count) platforms, commit $sha)"
+}
+
 function Logs {
     $appPid = (& $Adb shell pidof -s $Pkg) 2>$null
     if ($appPid) {
@@ -157,6 +181,7 @@ switch ($Command) {
     "logs"    { Logs }
     "inspect" { Inspect }
     "platforms" { Platforms }
+    "daijishou" { Daijishou }
     "reset"   { Adb shell pm clear $Pkg; Grant }   # wipe DB + DataStore; slots stay in SaveSlots/saves
     "stop"    { Adb shell am force-stop $Pkg }
     "screenshot" {
@@ -181,6 +206,7 @@ Usage: .\dev.ps1 <command> [args] [-Rom <path>] [-Profile <system/slug>]
   fixture / unfixture     Create / remove a fake DS game with DraStic saves
   inspect                 List SaveSlots' stored slot files
   platforms               Regenerate the platform snapshot from the device's ES-DE
+  daijishou               Regenerate the Daijisho platform snapshot from its GitHub repository
   logs                    Stream app logcat (or crashes if not running)
   reset                   Clear app data (DB, prefs); slots in SaveSlots/saves are kept
   stop                    Force-stop the app

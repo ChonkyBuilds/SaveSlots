@@ -17,6 +17,25 @@ folder (or just that game), and can be changed from the game menu (Start) or rem
 settings under Launcher integrations → Other launchers. Game names and cover art come only from
 launchers SaveSlots has an integration for; otherwise the picker shows the ROM's file name.
 
+**Daijishō** is supported too: in setup, tick the emulators to play through SaveSlots per platform
+and press **Write Daijishō platform files**. SaveSlots writes `SaveSlots-<platform>.json` per
+platform into `daijishou/` in the SaveSlots folder, built from Daijishō's own platform (scrapers,
+box art), with one "SaveSlots: …" player per ticked emulator. The page offers two kinds:
+- **Separate SaveSlots platforms** (default): a new "… (SaveSlots)" platform with its own id, so it
+  never replaces yours and Daijishō's platform updates leave it alone. In Daijishō: Settings →
+  Library → Import platform, pick the file, then on the new platform Paths → add the folder with
+  its games → Sync.
+- **Add to Daijishō's platforms** (asks first): Daijishō's platform, same id, with the SaveSlots
+  players after its own. Importing it with **Replace** keeps the platform's folders, games and play
+  stats but erases your own changes to it, and a Daijishō platform update removes the SaveSlots
+  players (import again).
+
+Either way, pick a SaveSlots player per game (Edit item → Custom player) or for the platform.
+Re-importing with Replace keeps folders and games. When a platform is no longer written that way,
+the Write message says what to do in Daijishō: delete a separate platform, or import
+`Daijishou-<platform>.json` (Daijishō's own platform) to take the players away. Daijishō's media
+is in its private storage, so the slot picker shows the ROM's file name.
+
 ## Using another launcher (the launch contract)
 
 In your launcher, add a custom emulator / "player" that starts `com.saveslots/.MainActivity`
