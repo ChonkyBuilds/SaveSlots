@@ -16,6 +16,8 @@ Studio's bundled JDK, since this Gradle/AGP version needs Java 17+). See `docs/D
 .\dev.ps1 daijishou                   # regenerate assets/daijishou/platforms.json from Daijishō's GitHub repo
 ```
 
+The test device's address goes in git-ignored `testDevices.local.txt` (first non-comment line →
+`ANDROID_SERIAL`); never write device addresses or other personal data into tracked files.
 Use `-Rom` and `-Profile <system/slug>` to change the simulated launch (the profile must be enabled
 in setup). Test slot logic only with fake games — never real saves.
 

@@ -15,9 +15,14 @@ are in [`CLAUDE.md`](../CLAUDE.md); launcher support in [`LAUNCHERS.md`](LAUNCHE
 `JAVA_HOME` to `C:\Program Files\Android\Android Studio\jbr` and uses the SDK's `adb` from
 `%LOCALAPPDATA%\Android\Sdk`; adjust those two lines if yours are elsewhere.
 
+When adb sees more than one device (a wireless device can show up twice), put your test device's
+`ip:port` on a line of `testDevices.local.txt` in the repo root: `dev.ps1` sets `ANDROID_SERIAL`
+from its first non-comment line (one already set in the shell wins). The file is git-ignored
+(`*.local.txt`), so your device address never ends up in the repo.
+
 ```powershell
 .\dev.ps1 pair <ip:pairPort> <code>   # one-time wireless pairing ("Pair device with pairing code")
-.\dev.ps1 connect <ip:port>           # connect to a paired device
+.\dev.ps1 connect [ip:port]           # connect to a paired device (default: testDevices.local.txt)
 .\dev.ps1 install                     # build debug, install, grant permissions
 .\dev.ps1 fixture                     # fake DS game SSTest + fake DraStic saves (unfixture removes)
 .\dev.ps1 launch                      # simulate ES-DE launching the game through profile nds/drastic

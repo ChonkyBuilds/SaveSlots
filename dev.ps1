@@ -25,6 +25,17 @@ $Activity = "$Pkg/.MainActivity"
 $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 $Adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 
+# The test device, for when adb sees several (or one device twice, over two wireless transports):
+# the first line of testDevices.local.txt that isn't blank or a # comment, e.g. 192.168.1.50:5555.
+# That file is git-ignored: device addresses are personal and stay out of the repo. adb and
+# Gradle's installDebug both read ANDROID_SERIAL; one already set in the shell wins.
+$DeviceFile = Join-Path $PSScriptRoot "testDevices.local.txt"
+if (-not $env:ANDROID_SERIAL -and (Test-Path $DeviceFile)) {
+    $serial = Get-Content $DeviceFile | ForEach-Object { $_.Trim() } |
+        Where-Object { $_ -and -not $_.StartsWith("#") } | Select-Object -First 1
+    if ($serial) { $env:ANDROID_SERIAL = $serial }
+}
+
 function Adb { & $Adb @args; if ($LASTEXITCODE -ne 0) { throw "adb $args failed ($LASTEXITCODE)" } }
 
 function Build   { & "$PSScriptRoot\gradlew.bat" assembleDebug; if ($LASTEXITCODE -ne 0) { throw "build failed" } }
@@ -168,7 +179,11 @@ function Logs {
 
 switch ($Command) {
     "pair"    { Adb pair $Arg1 $Arg2 }
-    "connect" { Adb connect $Arg1; Adb devices -l }
+    "connect" {
+        $target = if ($Arg1) { $Arg1 } else { $env:ANDROID_SERIAL }
+        if (-not $target) { throw "connect needs <ip:port>, or a device in testDevices.local.txt" }
+        Adb connect $target; Adb devices -l
+    }
     "devices" { Adb devices -l }
     "build"   { Build }
     "release" { Release }
@@ -196,7 +211,7 @@ switch ($Command) {
 Usage: .\dev.ps1 <command> [args] [-Rom <path>] [-Profile <system/slug>]
 
   pair <ip:port> <code>   One-time wireless pairing
-  connect <ip:port>       Connect to paired device (port changes on reconnect)
+  connect [ip:port]       Connect to paired device (port changes on reconnect; default: testDevices.local.txt)
   devices                 List connected devices
   build                   Compile debug APK only
   release                 Build the signed release APK and copy it to the Desktop

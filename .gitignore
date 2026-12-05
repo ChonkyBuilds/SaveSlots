@@ -22,5 +22,7 @@ local.properties
 .DS_Store
 Thumbs.db
 
-# Personal notes and Claude Code instructions (CLAUDE.local.md and other *.local.md)
+# Personal notes and Claude Code instructions (CLAUDE.local.md and other *.local.md), and
+# personal machine data such as testDevices.local.txt (test device addresses, read by dev.ps1)
 *.local.md
+*.local.txt
