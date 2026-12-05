@@ -77,6 +77,21 @@ class SaveSetManager {
         strategy: SaveStrategy?, rom: RomIdentity, tracking: GameTracking = GameTracking()
     ): List<LiveEntry> = trackable(strategy, rom, tracking).filter { it.tracked }.map { it.entry }
 
+    /**
+     * Identifies where [strategy]'s emulator keeps this game's save, as the resolved paths of the
+     * layout's required entries (optional ones like save states, and the game's own picks, don't
+     * change where the save is). Two apps writing the same files share a location (melonDS and
+     * its nightly build set to one folder); each RetroArch core folder is its own. "" without a
+     * strategy (the game's own picks only: one location per game).
+     */
+    fun location(strategy: SaveStrategy?, rom: RomIdentity): String {
+        val st = strategy ?: return ""
+        val base = File(rom.expand(st.baseDir))
+        return st.layout.entries.filter { it.optionalLabel == null }
+            .map { File(base, rom.expand(it.path)).normalize().path }
+            .sorted().joinToString("\n")
+    }
+
     /** Every entry the game could track: the strategy's (on or off), then the user's own. */
     fun trackable(strategy: SaveStrategy?, rom: RomIdentity, tracking: GameTracking): List<TrackableEntry> {
         val own = strategy?.let { st ->
@@ -109,6 +124,13 @@ class SaveSetManager {
         hash(held(entries, saveDir).associate { it.key to filesUnder(File(saveDir, it.key)) })
 
     /**
+     * Hash of everything the slot holds, whatever its entries mean: for a slot in another
+     * definition's format, whose entries the current one can't resolve.
+     */
+    fun hashHeld(saveDir: File): String? =
+        hash(storedKeys(saveDir).associateWith { filesUnder(File(saveDir, it)) })
+
+    /**
      * The [entries] a slot's stored copy speaks for; a load leaves the others alone. A slot
      * records them in [ENTRIES_FILE] when saved. A slot never saved (no save folder) holds
      * everything, all empty: loading it starts the game fresh. A slot without the record (made
@@ -116,12 +138,12 @@ class SaveSetManager {
      */
     fun held(entries: List<LiveEntry>, saveDir: File): List<LiveEntry> {
         if (!saveDir.exists()) return entries
-        val keys = heldKeys(saveDir)
+        val keys = storedKeys(saveDir)
         return entries.filter { it.key in keys }
     }
 
-    /** Recorded keys; for a slot without the record, its entry folders. */
-    private fun heldKeys(saveDir: File): Set<String> =
+    /** The entry keys a slot holds: recorded ones; for a slot without the record, its entry folders. */
+    fun storedKeys(saveDir: File): Set<String> =
         File(saveDir, ENTRIES_FILE).takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.toSet()
             ?: saveDir.listFiles { f -> f.isDirectory }.orEmpty().map { it.name }.toSet()
 
@@ -129,11 +151,13 @@ class SaveSetManager {
      * Copy the live save set into the slot. Returns the stored hash (null = nothing to store).
      * If [accept] rejects the copy's hash, the slot keeps its previous contents and this throws
      * [CaptureMismatchException]. What the slot holds for entries not in [entries] (untracked
-     * since) is kept as it is: untracked items are left alone.
+     * since) is kept as it is, if [keep] says so: untracked items are left alone, but entries of
+     * another definition (the slot was in another format) mean nothing now and are dropped.
      */
     fun capture(
         entries: List<LiveEntry>, dest: File,
-        accept: (String?) -> Boolean = { true }
+        accept: (String?) -> Boolean = { true },
+        keep: (String) -> Boolean = { true }
     ): String? {
         val tmp = File(dest.path + ".tmp").apply { deleteRecursively(); mkdirs() }
         val stored = entries.associate { entry ->
@@ -149,7 +173,8 @@ class SaveSetManager {
         val tracked = entries.map { it.key }.toSet()
         val kept = mutableSetOf<String>()
         if (dest.isDirectory) {
-            for (key in heldKeys(dest) - tracked) {
+            for (key in storedKeys(dest) - tracked) {
+                if (!keep(key)) continue
                 File(dest, key).takeIf { it.exists() }?.let { if (!it.renameTo(File(tmp, key))) error("Could not keep $it") }
                 kept += key
             }
@@ -197,6 +222,9 @@ class SaveSetManager {
     }
 
     companion object {
+        /** A definition entry's key ("0", "1", …), as opposed to a file / folder the user added ("c…"). */
+        fun isDefinitionKey(key: String) = key.toIntOrNull() != null
+
         /** In a slot's save folder: the entry keys it holds, one per line. */
         const val ENTRIES_FILE = ".entries"
     }

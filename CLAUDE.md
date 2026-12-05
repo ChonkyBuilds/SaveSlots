@@ -224,18 +224,31 @@ app/src/main/
   0x118). Definitions are validated at load (unknown variables, layouts, apps); a bad one is left
   out and listed on the Emulators page. Platforms are ES-DE's system names (`Platforms`). The format is documented at the top of `assets/emulators/drastic.xml`; files in
   `{SaveSlots folder}/emulators/` (default `/storage/emulated/0/SaveSlots/emulators/`) override or add definitions.
-- **Game identity** = system + ROM file name (`games.gameKey`, e.g. `nds/Game (USA).nds`).
+- **Game identity** = system + ROM file name (`gameKey`, e.g. `nds/Game (USA).nds`).
 - **Sync uses content hashes, not timestamps.** Each slot stores the SHA-256 of its save set.
   The live save is never overwritten without being stored (`captureIfChanged`). The active slot is
-  per device (`games.activeSlotId`, DB only) together with `activeHash`, what that slot held when this
-  device last stored/loaded it, since a synced slot folder can change the slot on another device:
+  per device **and live location** (`active_slots(gameKey, location)`, DB only) together with `hash`,
+  what that slot held when this location last stored/loaded it. The location
+  (`SaveSetManager.location`) is the resolved paths of the layout's required entries: each emulator
+  (each RetroArch core folder) keeps its own copy of the save, so switching emulators never mistakes
+  one's stale copy for new progress; apps writing the same files share one. The slot can change
+  elsewhere (another device via a synced folder, or another emulator here):
   live = slot → nothing; slot unchanged since → capture into it (an active slot with content but no
-  `activeHash` counts as changed: unknown history is never overwritten); slot changed elsewhere but live
-  unchanged → nothing (the slot is newer); both changed → live goes into a new "<name> (this device,
-  …)" slot. No active slot → a slot with identical content becomes active, else a new "Recovered"
-  slot ("Default save" for a game with no slots). The capture runs when the picker opens
+  `hash` counts as changed: unknown history is never overwritten); slot changed elsewhere but live
+  unchanged → nothing (the slot is newer); both changed → live goes into a new "<name> (<app>,
+  <time>)" slot. No active slot → a slot with identical content (and loadable here) becomes active,
+  else a new "Recovered" slot ("Default save" for a game with no slots). The capture runs when the picker opens
   (skipped while the emulator is running) and again before a load (a no-op if unchanged); SaveSlots
   isn't running during play. A slot's "Saved" time is the save file's mtime at capture.
+- **A slot remembers whose save it holds.** Each capture records in `slot.json` the save definition
+  (`definition`, only if the slot holds definition entries) and the app (`app` package, `appName`).
+  Entry keys are definition indices, so a slot of another definition can't be loaded (DraStic's
+  `0` = `.dsv`, melonDS's `0` = `.sav`): the picker refuses with "launch it with <app>" before the
+  confirmation and again before the swap. Apps of one definition (melonDS, its nightly, forks set to
+  "saves like" it) load each other's slots. The slot list shows "Saved with <app>" only when another
+  app stored the slot (gold "· <this app> can't load it" when the format differs); usually nothing.
+  A capture into a slot of another definition (the app's setup changed) drops that definition's
+  entries and keeps only the user's own (`c…`); sync rehashes such a slot with `hashHeld`.
 - **The picker appears complete.** `SaveSlotViewModel.init` prepares everything the first screen
   shows (metadata + cover decoded in parallel with sync, backup on open and the slots' save info)
   before `isLoading` turns false; until then a progress bar (`loadProgress`, per step), then the
@@ -266,7 +279,7 @@ app/src/main/
 changeable in setup), so slots survive uninstalling and can be backed up or synced:
 ```
 {root}/.nomedia
-{root}/{system}/{romFile}/{slotId}/slot.json             id, name, createdAt, savedAt, hash
+{root}/{system}/{romFile}/{slotId}/slot.json             id, name, createdAt, savedAt, hash, definition, app, appName
 {root}/{system}/{romFile}/{slotId}/save/{entryKey}/...   (position in the layout, or c… for an added item)
 {root}/{system}/{romFile}/{slotId}/save/.entries         entry keys the slot holds
 ```
@@ -291,11 +304,14 @@ makes a slot with identical content active, else stores a "Recovered" slot, so n
 overwritten. An open picker re-syncs when the folder changes.
 
 ### Database
-Room, version 1. Unreleased: schema changes just rebuild the DB (`fallbackToDestructiveMigration()`,
-which wipes the setup and each device's active slots; slots are rebuilt from the slot folder, the
-setup comes back from the config file via the wizard), and old formats need no support. From the
+Room, version 2. Unreleased: schema changes bump the version and just rebuild the DB
+(`fallbackToDestructiveMigration()`, which wipes the setup and each device's active slots; slots are
+rebuilt from the slot folder). The DataStore's `setup_done` survives that, so `SaveSlotsApp`
+opens the DB before the config autosave starts and, if it was rebuilt, restores the setup from the
+config file (failing that, it clears `setup_done` so the wizard runs); otherwise the autosave would
+write the empty setup over the config. Old formats need no support. From the
 first release on, write a real `Migration` for every schema change.
-`games(gameKey, activeSlotId, activeHash)`, `save_slots(id, gameKey, slotName, createdAt, lastModifiedAt, contentHash)`,
+`active_slots(gameKey, location, slotId, hash)`, `save_slots(id, gameKey, slotName, createdAt, lastModifiedAt, contentHash, definitionId, appPackage, appName)`,
 `game_tracking`, `emulator_setups(platform, packageName, …)`, `launcher_profiles(id, launcherId, platform, sourceLabel, …)` (the launcher names it: ES-DE's label is
 computed at write time),
 `launch_rules(key, platform, targetComponent, appLabel)` — see `SaveSlotEntity.kt`. The config file

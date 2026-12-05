@@ -18,9 +18,6 @@ interface SaveSlotDao {
     @Query("SELECT * FROM save_slots")
     suspend fun allSlots(): List<SaveSlotEntity>
 
-    @Query("SELECT * FROM games")
-    suspend fun allGames(): List<GameEntity>
-
     @Insert
     suspend fun insertSlot(slot: SaveSlotEntity): Long
 
@@ -34,14 +31,24 @@ interface SaveSlotDao {
     @Delete
     suspend fun deleteSlot(slot: SaveSlotEntity)
 
-    @Query("SELECT * FROM games WHERE gameKey = :gameKey")
-    fun gameFlow(gameKey: String): Flow<GameEntity?>
+    @Query("SELECT * FROM active_slots WHERE gameKey = :gameKey AND location = :location")
+    fun activeFlow(gameKey: String, location: String): Flow<ActiveSlotEntity?>
 
-    @Query("SELECT * FROM games WHERE gameKey = :gameKey")
-    suspend fun game(gameKey: String): GameEntity?
+    @Query("SELECT * FROM active_slots WHERE gameKey = :gameKey AND location = :location")
+    suspend fun active(gameKey: String, location: String): ActiveSlotEntity?
+
+    @Query("SELECT * FROM active_slots WHERE gameKey = :gameKey")
+    suspend fun activeForGame(gameKey: String): List<ActiveSlotEntity>
 
     @Upsert
-    suspend fun upsertGame(game: GameEntity)
+    suspend fun upsertActive(active: ActiveSlotEntity)
+
+    @Query("DELETE FROM active_slots WHERE gameKey = :gameKey AND location = :location")
+    suspend fun deleteActive(gameKey: String, location: String)
+
+    /** The slot is gone: no location holds it any more. */
+    @Query("DELETE FROM active_slots WHERE slotId = :slotId")
+    suspend fun forgetActiveSlot(slotId: Long)
 
     @Query("SELECT * FROM game_tracking WHERE gameKey = :gameKey")
     fun trackingFlow(gameKey: String): Flow<GameTrackingEntity?>

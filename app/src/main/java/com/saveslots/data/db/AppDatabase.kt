@@ -9,9 +9,9 @@ import androidx.room.RoomDatabase
  * real Migration for every schema change.
  */
 @Database(
-    entities = [GameEntity::class, SaveSlotEntity::class, GameTrackingEntity::class, LaunchRuleEntity::class,
+    entities = [ActiveSlotEntity::class, SaveSlotEntity::class, GameTrackingEntity::class, LaunchRuleEntity::class,
         EmulatorSetupEntity::class, LauncherProfileEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

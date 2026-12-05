@@ -1,7 +1,7 @@
 package com.saveslots.data.repository
 
 import android.util.Log
-import com.saveslots.data.db.GameEntity
+import com.saveslots.data.db.ActiveSlotEntity
 import com.saveslots.data.db.GameTrackingEntity
 import com.saveslots.data.db.SaveSlotDao
 import com.saveslots.data.db.SaveSlotEntity
@@ -25,13 +25,14 @@ import java.security.SecureRandom
  * devices (only `saves`: the rest of the SaveSlots folder, [home], is this device's setup).
  *
  * ```
- * {root}/{system}/{romFile}/{slotId}/slot.json  name, createdAt, savedAt, hash
+ * {root}/{system}/{romFile}/{slotId}/slot.json  name, createdAt, savedAt, hash, definition, app, appName
  * {root}/{system}/{romFile}/{slotId}/save/...   the save set, {entryKey}/... + .entries (SaveSetManager)
  * ```
  * - Slot ids are random ([newSlotId]), so devices sharing the folder never reuse one. Folders are
  *   named by id, so renaming a slot never moves files.
- * - Which slot is active is per device (it says whose save this device's emulator holds), so it
- *   lives only in the database ([GameEntity]), never in the shared folder.
+ * - Which slot is active is per device and live save location (it says whose save that
+ *   emulator's copy holds), so it lives only in the database ([ActiveSlotEntity]), never in the
+ *   shared folder.
  *
  * Every change is written to the folder first, then to the database. File work blocks: call from
  * Dispatchers.IO, holding [lock] (it serializes all slot file work, including folder changes).
@@ -48,10 +49,10 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
     suspend fun root() = File(home(), SAVES_DIR)
 
     fun slotsForGame(gameKey: String): Flow<List<SaveSlotEntity>> = dao.slotsForGame(gameKey)
-    fun gameFlow(gameKey: String): Flow<GameEntity?> = dao.gameFlow(gameKey)
+    fun activeFlow(gameKey: String, location: String): Flow<ActiveSlotEntity?> = dao.activeFlow(gameKey, location)
     suspend fun slot(id: Long): SaveSlotEntity? = dao.slot(id)
     suspend fun slotsNow(gameKey: String): List<SaveSlotEntity> = dao.slotsForGameNow(gameKey)
-    suspend fun game(gameKey: String): GameEntity? = dao.game(gameKey)
+    suspend fun active(gameKey: String, location: String): ActiveSlotEntity? = dao.active(gameKey, location)
 
     /** What this device tracks for [gameKey] beyond the emulator's defaults. Device-local: DB only. */
     suspend fun tracking(gameKey: String): GameTracking = GameTracking.parse(dao.tracking(gameKey)?.json)
@@ -95,10 +96,17 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
         return slot.id
     }
 
-    /** Record that the slot's stored content changed. [savedAt]: the save file's time; null = now. */
-    suspend fun setSlotContent(slotId: Long, hash: String?, savedAt: Long? = null) {
+    /**
+     * Record that the slot's stored content changed. [savedAt]: the save file's time; null = now.
+     * [definitionId], [appPackage], [appName]: whose files it now holds (see [SaveSlotEntity]).
+     */
+    suspend fun setSlotContent(
+        slotId: Long, hash: String?, savedAt: Long?,
+        definitionId: String?, appPackage: String?, appName: String?
+    ) {
         val slot = dao.slot(slotId) ?: return
-        update(slot.copy(contentHash = hash, lastModifiedAt = savedAt ?: System.currentTimeMillis()))
+        update(slot.copy(contentHash = hash, lastModifiedAt = savedAt ?: System.currentTimeMillis(),
+            definitionId = definitionId, appPackage = appPackage, appName = appName))
     }
 
     suspend fun renameSlot(slotId: Long, newName: String) {
@@ -112,28 +120,29 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
     }
 
     /**
-     * This device's emulator now holds [slotId]'s save, whose content hashes to [hash]
-     * (see [GameEntity.activeHash]). Device-local: database only.
+     * The save at live [location] is now [slotId]'s, whose content hashes to [hash]
+     * (see [ActiveSlotEntity]); null: no slot. Device-local: database only.
      */
-    suspend fun setActiveSlot(gameKey: String, slotId: Long?, hash: String?) =
-        dao.upsertGame(GameEntity(gameKey, slotId, hash.takeIf { slotId != null }))
+    suspend fun setActiveSlot(gameKey: String, location: String, slotId: Long?, hash: String?) =
+        if (slotId == null) dao.deleteActive(gameKey, location)
+        else dao.upsertActive(ActiveSlotEntity(gameKey, location, slotId, hash))
 
     suspend fun deleteSlot(slotId: Long) {
         val slot = dao.slot(slotId) ?: return
         val dir = slotDir(slot.gameKey, slotId)
         if (!dir.deleteRecursively()) throw IOException("Could not delete $dir")
         dao.deleteSlot(slot)
-        if (game(slot.gameKey)?.activeSlotId == slotId) setActiveSlot(slot.gameKey, null, null)
+        dao.forgetActiveSlot(slotId)
     }
 
     /**
      * Bring the database in line with [gameKey]'s folder (the folder wins): slot folders become
      * rows, rows without a folder are dropped (and stop being active). A folder whose name isn't
      * a slot id of this game (made by hand, or copied from another game) gets a new random id. A slot whose files are newer than its slot.json was changed outside SaveSlots (edited,
-     * restored from a backup, synced): its hash is recomputed with [hashOf] (save folder → hash).
-     * Throws, changing nothing, if the root folder can't be used.
+     * restored from a backup, synced): its hash is recomputed with [hashOf] (save folder, the
+     * definition whose files it holds → hash). Throws, changing nothing, if the root folder can't be used.
      */
-    suspend fun sync(gameKey: String, hashOf: (File) -> String?) {
+    suspend fun sync(gameKey: String, hashOf: (File, String?) -> String?) {
         ensureRoot()
         val seen = mutableSetOf<Long>()
         val dirs = gameDir(gameKey).listFiles { f -> f.isDirectory && !f.name.endsWith(".tmp") }.orEmpty()
@@ -164,7 +173,7 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
 
             val save = File(dir, SAVE_DIR)
             if (meta == null || newestUnder(save) > File(dir, SLOT_META).lastModified()) {
-                val hash = hashOf(save)
+                val hash = hashOf(save, slot.definitionId)
                 if (meta == null || hash != slot.contentHash) {
                     val savedAt = save.walkTopDown().filter { it.isFile }.maxOfOrNull { it.lastModified() }
                     slot = slot.copy(contentHash = hash, lastModifiedAt = savedAt ?: System.currentTimeMillis())
@@ -177,9 +186,8 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
         }
         dao.slotsForGameNow(gameKey).filter { it.id !in seen }.forEach { dao.deleteSlot(it) }
 
-        // The active slot is this device's own record; drop it if its slot is gone.
-        val g = dao.game(gameKey)
-        if (g?.activeSlotId != null && g.activeSlotId !in seen) setActiveSlot(gameKey, null, null)
+        // Active slots are this device's own records; drop those whose slot is gone.
+        dao.activeForGame(gameKey).filter { it.slotId !in seen }.forEach { dao.forgetActiveSlot(it.slotId) }
     }
 
     /**
@@ -223,7 +231,7 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
 
     /**
      * Use [to] as it is, leaving the current folder untouched. Call holding [lock].
-     * Active slots need no fixing: they're this device's records, and [sync] drops any whose slot
+     * Active slots need no fixing: they're this device's records, and [sync] drops those whose slot
      * isn't in [to]. Then the next backup makes a slot with identical content active, or stores
      * the emulator's save in a new "Recovered" slot.
      */
@@ -249,6 +257,9 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
             .put("createdAt", slot.createdAt)
             .put("savedAt", slot.lastModifiedAt)
             .put("hash", slot.contentHash ?: JSONObject.NULL)
+            .put("definition", slot.definitionId ?: JSONObject.NULL)
+            .put("app", slot.appPackage ?: JSONObject.NULL)
+            .put("appName", slot.appName ?: JSONObject.NULL)
     )
 
     private fun readSlotMeta(dir: File, gameKey: String): SaveSlotEntity? {
@@ -260,7 +271,10 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
             slotName = name,
             createdAt = created,
             lastModifiedAt = j.optLong("savedAt", created),
-            contentHash = if (j.isNull("hash")) null else j.optString("hash")
+            contentHash = j.stringOrNull("hash"),
+            definitionId = j.stringOrNull("definition"),
+            appPackage = j.stringOrNull("app"),
+            appName = j.stringOrNull("appName")
         )
     }
 
@@ -281,6 +295,9 @@ class SlotStore(private val dao: SaveSlotDao, private val prefs: AppPreferences)
             val files = dir.walkTopDown().filter { it.isFile }.toList()
             return files.size to files.sumOf { it.length() }
         }
+
+        private fun JSONObject.stringOrNull(key: String): String? =
+            if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }
 
         private fun readJson(f: File): JSONObject? =
             runCatching { JSONObject(f.readText()) }.getOrNull()

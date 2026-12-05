@@ -20,6 +20,7 @@ import com.saveslots.data.model.SortKey
 import com.saveslots.domain.CaptureMismatchException
 import com.saveslots.domain.LiveEntry
 import com.saveslots.domain.RomIdentity
+import com.saveslots.domain.SaveSetManager
 import com.saveslots.domain.SaveStrategy
 import com.saveslots.launcher.LaunchTarget
 import com.saveslots.launcher.LaunchTargets
@@ -98,7 +99,11 @@ data class SaveSlotUi(
     val createdAtMs: Long,
     val savedAtMs: Long,             // meaningful only if hasSave
     val hash: String? = null,        // content hash: the save info cache key
-    val info: String? = null         // e.g. "RED · 12:34 · 45 caught / 120 seen · 5/8 badges"; "" = none
+    val info: String? = null,        // e.g. "RED · 12:34 · 45 caught / 120 seen · 5/8 badges"; "" = none
+    /** "Saved with melonDS": only when another app stored it (null otherwise, the usual case). */
+    val origin: String? = null,
+    /** It holds another emulator's save format: this launch can't load it. */
+    val incompatible: Boolean = false
 )
 
 sealed class SaveSlotEvent {
@@ -124,6 +129,10 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
     /** Where the app keeps this platform's saves; null: SaveSlots doesn't know (the game's picks only). */
     private var strategy: SaveStrategy? = null
     private var rom: RomIdentity? = null
+    /** Where this launch's emulator keeps the game's save ([SaveSetManager.location]): whose active slot counts. */
+    private var location = ""
+    /** The launching app's own name (its label on the device), recorded in the slots it stores. */
+    private var launchingApp = ""
 
     /** Serializes slot file work: the backup on open must not overlap a load, a delete, or setup moving the folder. */
     private val syncLock = repo.lock
@@ -152,6 +161,8 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             target = t; strategy = st; rom = r
+            location = saveSets.location(st, r)
+            launchingApp = container.installedApps.label(t.packageName).takeIf { it != t.packageName } ?: t.appLabel
             game = withContext(Dispatchers.IO) { container.saveInfo.identify(r.romFile, t.platform) { r.titleId } }
             hiddenInfo = repo.tracking(r.gameKey).hiddenInfo
                 .mapNotNull { n -> InfoField.entries.firstOrNull { it.name == n } }.toSet()
@@ -181,8 +192,8 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { noSavesPrompt(onLoad = false) }.onFailure { Log.e(TAG, "Save suggestions failed", it) }
                 .getOrNull()?.let { p -> _state.update { it.copy(noSaves = p) } }
 
-            combine(repo.slotsForGame(r.gameKey), repo.gameFlow(r.gameKey), container.prefs.slotSort) { slots, game, sort ->
-                sort to sorted(slots.map { it.toUi(isActive = it.id == game?.activeSlotId) }, sort)
+            combine(repo.slotsForGame(r.gameKey), repo.activeFlow(r.gameKey, location), container.prefs.slotSort) { slots, active, sort ->
+                sort to sorted(slots.map { it.toUi(isActive = it.id == active?.slotId) }, sort)
             }.onEach { (sort, slotUis) ->
                 _state.update { it.copy(isLoading = false, slots = slotUis, sort = sort) }
                 loadInfo(slotUis)
@@ -204,7 +215,9 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 syncLock.withLock {
                     val entries = saveSets.resolve(strategy, r, repo.tracking(r.gameKey))
-                    repo.sync(r.gameKey) { saveDir -> saveSets.hashStored(entries, saveDir) }
+                    repo.sync(r.gameKey) { saveDir, definition ->
+                        if (incompatible(definition)) saveSets.hashHeld(saveDir) else saveSets.hashStored(entries, saveDir)
+                    }
                 }
             }
         }.onFailure { e ->
@@ -246,7 +259,9 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val noSaves = runCatching { noSavesPrompt(onLoad = true) }.getOrNull()
-                if (noSaves != null) _state.update { it.copy(noSaves = noSaves) }
+                val wrongFormat = repo.slot(slot.id)?.let { wrongFormatMessage(it) }
+                if (wrongFormat != null) _state.update { it.copy(error = wrongFormat) }
+                else if (noSaves != null) _state.update { it.copy(noSaves = noSaves) }
                 else if (emulatorRunning()) _state.update { it.copy(emulatorRunning = true) }
                 else _state.update { it.copy(pendingSlot = slot) }
             } finally {
@@ -294,33 +309,35 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Store the emulator's current ("live") save if it isn't stored yet, so it's never overwritten
-     * without a copy. Which slot it belongs to is this device's record ([GameEntity]): the active
-     * slot, plus [GameEntity.activeHash], what that slot held when this device last stored or
-     * loaded it. The slot folder may be synced with other devices, so the slot itself can have
-     * changed since. Comparing the three hashes (live, slot now, slot then):
+     * without a copy. Which slot it belongs to is this device's record for this live location
+     * ([ActiveSlotEntity]: each emulator keeps its own copy of the save): the active slot, plus
+     * what that slot held when this location last stored or loaded it. The slot itself can have
+     * changed since: on another device (synced slot folder), or from another emulator here.
+     * Comparing the three hashes (live, slot now, slot then):
      * - live == slot now: already stored.
      * - slot unchanged since: played here → store into the active slot. No record of a slot that
      *   has content counts as changed (unknown history: never overwrite it).
-     * - slot changed elsewhere, live unchanged: not played here, the other device's copy is newer
+     * - slot changed elsewhere, live unchanged: not played here, the other copy is newer
      *   → store nothing (loading the slot brings the newer save here).
-     * - both changed: a conflict → store the live save in a new slot "<name> (this device, …)",
-     *   which becomes active; the other device's version stays in the original slot.
-     * With no active slot, a slot holding exactly this save becomes active; else the save goes
-     * into a new active slot: "Default save" for a game with no slots yet, else "Recovered …".
+     * - both changed: a conflict → store the live save in a new slot "<name> (<app>, <time>)",
+     *   which becomes active; the other version stays in the original slot.
+     * With no active slot, a slot holding exactly this save (in this emulator's format) becomes
+     * active; else the save goes into a new active slot: "Default save" for a game with no slots
+     * yet, else "Recovered …".
      * Returns the slot whose stored copy best stands for the live save (null if there is no live
      * save) and the live hash.
      */
     private suspend fun captureIfChanged(entries: List<LiveEntry>): Pair<Long?, String?> {
         val key = rom!!.gameKey
         val live = saveSets.hashLive(entries) ?: return null to null
-        val game = repo.game(key)
-        val active = game?.activeSlotId?.let { repo.slot(it) }
-        val then = game?.activeHash
+        val record = repo.active(key, location)
+        val active = record?.let { repo.slot(it.slotId) }
+        val then = record?.hash
 
         if (active != null) {
             when {
                 active.contentHash == live -> {
-                    if (then != live) repo.setActiveSlot(key, active.id, live)
+                    if (then != live) repo.setActiveSlot(key, location, active.id, live)
                     return active.id to live
                 }
                 // Unchanged since this device last stored/loaded it. Includes an empty slot loaded
@@ -330,20 +347,20 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
                 active.contentHash == then ->
                     return active.id to captureInto(entries, active.id)
                 live == then -> {
-                    Log.e(TAG, "Slot ${active.id} of $key was updated on another device; nothing to store")
+                    Log.e(TAG, "Slot ${active.id} of $key was updated elsewhere (another device or emulator); nothing to store")
                     return active.id to live
                 }
                 else -> {
-                    val id = repo.createSlot(key, "${active.slotName} (this device, ${fmt.format(Date())})")
-                    Log.e(TAG, "Slot ${active.id} of $key changed here and on another device; keeping both")
+                    val id = repo.createSlot(key, "${active.slotName} ($launchingApp, ${fmt.format(Date())})")
+                    Log.e(TAG, "Slot ${active.id} of $key changed here and elsewhere; keeping both")
                     return id to captureInto(entries, id)
                 }
             }
         }
         // No active slot (first time here, or after switching slot folders): a slot already
         // holding exactly this save owns it, rather than storing a duplicate.
-        repo.slotsNow(key).firstOrNull { it.contentHash == live }?.let { same ->
-            repo.setActiveSlot(key, same.id, live)
+        repo.slotsNow(key).firstOrNull { it.contentHash == live && !incompatible(it.definitionId) }?.let { same ->
+            repo.setActiveSlot(key, location, same.id, live)
             return same.id to live
         }
         val id = repo.createSlot(key,
@@ -351,12 +368,18 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         return id to captureInto(entries, id)
     }
 
-    /** Store the live save in [slotId] and make it this device's active slot. Returns the hash. */
+    /**
+     * Store the live save in [slotId] and make it this location's active slot, recording whose
+     * files it now holds (this emulator's definition, if any of its entries are in it). Returns the hash.
+     */
     private suspend fun captureInto(entries: List<LiveEntry>, slotId: Long): String? {
         val key = rom!!.gameKey
         val (hash, savedAt) = captureVerified(entries, key, slotId)
-        repo.setSlotContent(slotId, hash, savedAt)
-        repo.setActiveSlot(key, slotId, hash)
+        val holdsDefinitionFiles = saveSets.storedKeys(repo.saveDir(key, slotId)).any(SaveSetManager::isDefinitionKey)
+        repo.setSlotContent(slotId, hash, savedAt,
+            definitionId = strategy?.definition?.id?.takeIf { holdsDefinitionFiles },
+            appPackage = target?.packageName, appName = launchingApp)
+        repo.setActiveSlot(key, location, slotId, hash)
         Log.e(TAG, "Captured live save of $key into slot $slotId")
         return hash
     }
@@ -372,6 +395,7 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         val (liveOwner, live) = captureIfChanged(entries)
 
         val target = repo.slot(targetId) ?: error("Slot no longer exists")
+        wrongFormatMessage(target)?.let { error(it) }
         if (target.contentHash != live) {
             try {
                 restoreVerified(entries, key, target.id)
@@ -383,7 +407,23 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
             }
             Log.e(TAG, "Restored slot ${target.id} (${target.slotName}) of $key")
         }
-        repo.setActiveSlot(key, target.id, target.contentHash)
+        repo.setActiveSlot(key, location, target.id, target.contentHash)
+    }
+
+    /**
+     * A slot holding [definitionId]'s files can't be loaded by this launch's emulator: it keeps
+     * them elsewhere, under other names, often in another format (DraStic's .dsv vs melonDS's
+     * .sav). Null [definitionId] (empty, or only the user's own files) loads anywhere.
+     */
+    private fun incompatible(definitionId: String?) =
+        definitionId != null && definitionId != strategy?.definition?.id
+
+    /** Why [slot] can't be loaded here, or null if it can. */
+    private fun wrongFormatMessage(slot: SaveSlotEntity): String? {
+        if (!incompatible(slot.definitionId)) return null
+        val other = slot.appName ?: slot.appPackage ?: "another emulator"
+        return "“${slot.slotName}” holds $other's save files, which $launchingApp can't use. " +
+            "Launch the game with $other to load it, or pick another slot."
     }
 
     /**
@@ -392,11 +432,15 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
      * still running); try once more, then give up.
      */
     private suspend fun captureVerified(entries: List<LiveEntry>, key: String, slotId: Long): Pair<String?, Long?> {
+        // A slot in another definition's format (the app's setup changed since): its definition
+        // entries mean nothing now, so only the user's own files are kept from it.
+        val keep: (String) -> Boolean =
+            if (incompatible(repo.slot(slotId)?.definitionId)) { k -> !SaveSetManager.isDefinitionKey(k) } else { _ -> true }
         repeat(ATTEMPTS) { attempt ->
             val before = saveSets.hashLive(entries)
             val savedAt = saveSets.liveModifiedAt(entries)
             try {
-                return saveSets.capture(entries, repo.saveDir(key, slotId), accept = { it == before }) to savedAt
+                return saveSets.capture(entries, repo.saveDir(key, slotId), accept = { it == before }, keep = keep) to savedAt
             } catch (e: CaptureMismatchException) {
                 Log.e(TAG, "Capture of $key into slot $slotId didn't match the live save (attempt ${attempt + 1})")
             }
@@ -668,8 +712,22 @@ class SaveSlotViewModel(app: Application) : AndroidViewModel(app) {
         createdAtMs = createdAt,
         savedAtMs = lastModifiedAt,
         hash = contentHash,
-        info = infoText(contentHash)
+        info = infoText(contentHash),
+        origin = originText(),
+        incompatible = incompatible(definitionId)
     )
+
+    /**
+     * "Saved with <app>", only when that isn't the app launching now (or the slot is in another
+     * format): most games are always played with one emulator, and their rows stay uncluttered.
+     */
+    private fun SaveSlotEntity.originText(): String? {
+        if (contentHash == null) return null
+        val bad = incompatible(definitionId)
+        if (!bad && (appPackage == null || appPackage == target?.packageName)) return null
+        val who = appName ?: appPackage ?: "another emulator"
+        return if (bad) "Saved with $who · $launchingApp can't load it" else "Saved with $who"
+    }
 
     // ---- save info (player, play time, Pokédex, badges) ---------------------------------------
 

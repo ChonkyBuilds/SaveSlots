@@ -3,6 +3,8 @@ package com.saveslots
 import android.app.Application
 import android.util.Log
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.saveslots.data.db.AppDatabase
 import com.saveslots.data.preferences.AppPreferences
 import com.saveslots.data.repository.ConfigStore
@@ -38,8 +40,14 @@ class SaveSlotsApp : Application() {
     val database by lazy {
         Room.databaseBuilder(this, AppDatabase::class.java, "saveslots.db")
             .fallbackToDestructiveMigration()   // pre-release: schema changes rebuild the DB (see AppDatabase)
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onDestructiveMigration(db: SupportSQLiteDatabase) { dbRebuilt = true }
+            })
             .build()
     }
+
+    /** The database was just rebuilt for a new schema: empty, while setup_done may still be set. */
+    @Volatile private var dbRebuilt = false
 
     val prefs by lazy { AppPreferences(this) }
     val slotStore by lazy { SlotStore(database.saveSlotDao(), prefs) }
@@ -94,7 +102,28 @@ class SaveSlotsApp : Application() {
                 runCatching { EmulatorLauncher.writeGrantScript(File(prefs.rootDir.first()), packageName) }
                     .onFailure { Log.e(TAG, "Writing the grant script failed", it) }
         }
-        autosaveConfig()
+        appScope.launch {
+            restoreAfterRebuild()
+            autosaveConfig()
+        }
+    }
+
+    /**
+     * A schema change (version bump) rebuilds the database empty, but the DataStore keeps
+     * setup_done, so the wizard wouldn't run and the autosave would write the empty setup over
+     * the config file. Open the database first; if it was rebuilt, bring the setup back from
+     * the config file, or, if that fails, run the wizard again (which restores it).
+     */
+    private suspend fun restoreAfterRebuild() {
+        database.openHelper.writableDatabase   // opening it is what rebuilds it
+        if (!dbRebuilt || setupDone.filterNotNull().first() != true) return
+        val root = File(prefs.rootDir.first())
+        val restored = runCatching { config.restore(root) }
+            .onFailure { Log.e(TAG, "Restoring the config after a database rebuild failed", it) }
+            .getOrDefault(false)
+        Log.e(TAG, if (restored) "Database rebuilt; setup restored from ${config.file(root)}"
+            else "Database rebuilt and no config to restore; running the setup wizard")
+        if (!restored) prefs.setSetupDone(false)
     }
 
     /**

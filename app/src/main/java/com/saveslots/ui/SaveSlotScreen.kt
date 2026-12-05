@@ -698,6 +698,12 @@ private fun SlotRow(slot: SaveSlotUi, isSelected: Boolean, onClick: () -> Unit) 
             Text(it, style = MaterialTheme.typography.bodySmall, color = AccentCyan, maxLines = 2,
                 overflow = TextOverflow.Ellipsis)
         }
+        // Which app stored it: only shown when it isn't the one launching (gold if it can't load it).
+        slot.origin?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall,
+                color = if (slot.incompatible) AccentGold else TextPrimary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         for (line in listOf(
             "Saved: ${if (slot.hasSave) slot.lastModifiedAt else "— (empty)"}",
             "Created: ${slot.createdAt}"

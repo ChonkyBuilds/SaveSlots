@@ -6,19 +6,25 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * A game is identified by ES-DE system + ROM file name ([gameKey] = "nds/Game (USA).nds"),
- * so the same file name on two systems gets separate slots.
+ * Which slot one live save location holds, on this device. A game is identified by ES-DE system
+ * + ROM file name ([gameKey] = "nds/Game (USA).nds"), so the same file name on two systems gets
+ * separate slots. [location] is where an emulator keeps the game's save
+ * ([com.saveslots.domain.SaveSetManager.location]): each emulator (or RetroArch core folder)
+ * keeps its own copy, so each has its own record, and switching emulators never mistakes one's
+ * stale copy for new progress. Per device: never in the slot folder.
  */
-@Entity(tableName = "games")
-data class GameEntity(
-    @PrimaryKey val gameKey: String,
-    /** Slot whose save this device's emulator currently holds. Per device: never in the slot folder. */
-    val activeSlotId: Long?,
+@Entity(tableName = "active_slots", primaryKeys = ["gameKey", "location"], indices = [Index("slotId")])
+data class ActiveSlotEntity(
+    val gameKey: String,
+    val location: String,
+    /** The slot whose save this location holds. */
+    val slotId: Long,
     /**
-     * What that slot held (content hash) when this device last stored or loaded it. If the slot's
-     * hash differs now, another device changed it via a synced slot folder.
+     * What that slot held (content hash) when this location last stored or loaded it. If the
+     * slot's hash differs now, it changed elsewhere: another device (synced slot folder) or
+     * another emulator on this one.
      */
-    val activeHash: String? = null
+    val hash: String?
 )
 
 /**
@@ -55,7 +61,16 @@ data class SaveSlotEntity(
     val slotName: String,
     val createdAt: Long,
     val lastModifiedAt: Long,
-    val contentHash: String?         // hash of the stored save set; null = empty slot
+    val contentHash: String?,        // hash of the stored save set; null = empty slot
+    /**
+     * The save definition whose files the slot holds (its entries "0", "1", … are that
+     * definition's), null if it holds none (empty, or only files the user added). Another
+     * definition's emulator can't load it. Set at each capture.
+     */
+    val definitionId: String? = null,
+    /** The app that last stored the slot (package and label at the time), shown when it isn't the one launching. */
+    val appPackage: String? = null,
+    val appName: String? = null
 )
 
 /**
