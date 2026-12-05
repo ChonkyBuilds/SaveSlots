@@ -100,7 +100,10 @@ app/src/main/
   app uses (`definitionId ""` = game-specific saves only). Made from `SaveLocationGuesser`'s guess
   the first time the app is used on that platform (`EmulatorSetups.ensure`, `confirmed = false`:
   "check it" until the user confirms or changes it in Setup → Emulators). `savesLike` is the
-  package whose knowledge applies (a fork's original). At runtime: the game's own tracking
+  package whose knowledge applies (a fork's original). A libretro core can override its app's
+  layout + folder for its launches (`core_overrides`, platform + package + core file id;
+  `EmulatorSetups.strategy` applies it when the launch's core has one), e.g. a core with
+  RetroArch's per-core `savefile_directory` override. At runtime: the game's own tracking
   (game menu) on top of the emulator setup; with neither, the picker asks which files are the
   save (`NoSavesPrompt`: suggestions named after the ROM, pickers, "Play without slots this time").
 - **Launchers** only write launch options. ES-DE is built in (setup, config writing, metadata). Any
@@ -118,7 +121,7 @@ app/src/main/
   (`LiveEntry.rom`), even if a pattern or tracked folder includes it.
 - **Setup wizard + config file.** The SaveSlots folder (`root_dir`, default `/storage/emulated/0/SaveSlots`,
   the only folder setting SaveSlots has for itself) holds `saves/` (the slots, always there),
-  `config/saveslots.json` (emulator setups, launch options, launch rules, per-game tracking, portable settings:
+  `config/saveslots.json` (emulator setups and core overrides, launch options, launch rules, per-game tracking, portable settings:
   `ConfigStore`) and `emulators/` (user save definitions). Only `saves/` is meant to be
   shared/synced; the rest is this device's setup.
   The DB + DataStore are the working copy: once setup is done, `SaveSlotsApp` writes the config 1 s
@@ -136,7 +139,15 @@ app/src/main/
   (`EmulatorsViewModel`): installed apps the definitions know, grouped by platform (platforms
   launchers have games for first, `LauncherIntegration.platforms/roms`; "show all"), each with the
   guess and "Set up", or its setup (folder menu, optional entries, existing-save count, "Looks
-  right"); "Add an app" for forks/unknown apps on any platform (saves like a definition, or per
+  right"). An app whose definition has a `<core>` table (RetroArch) shows instead "Saves like
+  RetroArch · one folder per core [Change]" and a line per core: name (+ "▶ via <launcher>" for
+  the core a launch option runs through SaveSlots) · folder · the platform's games with a save
+  there. Cores: every core the bundled snapshot offers for the platform on that app
+  (`Platforms.cores`; which are installed can't be seen: RetroArch's private storage) plus any
+  other in use. Only cores in use are listed (a launch option, RetroArch's `content_history.lpl`
+  via `RetroArchHistory`, or saves in its folder; worked out each time, nothing stored) or with
+  their own setting; the rest are folded behind "Show all N cores". Each core line opens its own
+  folder menu ("Same as <app>'s setting" first, then the layouts, Browse) = its core override; "Add an app" for forks/unknown apps on any platform (saves like a definition, or per
   game); definitions left out for mistakes are listed. An integration's page is its own
   `LauncherSetup.Page` (ES-DE: `EsDeSetup`, with folders, launch options linking to Emulators via
   `SetupHost.openEmulators`, and Write). SetupViewModel holds only general settings and the rules.
@@ -168,8 +179,8 @@ app/src/main/
   No metadata: Daijishō's media is in its private storage.
 - **Launcher id** (`SS_LAUNCHER`): launches name the integration that wrote their launch options
   (ES-DE: `esde`), and metadata is asked of it alone; without it, every integration in order.
-- **Platforms** (`Platforms`, `SaveSlotsApp.platforms`): ids, display names, ROM extensions and
-  the emulator apps per platform come from `assets/platforms/platforms.json`, a snapshot of ES-DE's
+- **Platforms** (`Platforms`, `SaveSlotsApp.platforms`): ids, display names, ROM extensions,
+  the emulator apps per platform and each RetroArch command's core file id come from `assets/platforms/platforms.json`, a snapshot of ES-DE's
   bundled `es_systems.xml` + `es_find_rules.xml` made at development time (`dev.ps1 platforms`,
   from the device's ES-DE; ES-DE is MIT, its notice is `ES-DE-LICENSE.txt` next to it, and the
   JSON's `credit` names the version). Nothing outside `launcher/esde/` needs ES-DE installed.
@@ -189,8 +200,9 @@ app/src/main/
   (verified on device): `savefile_directory`, `sort_savefiles_enable`,
   `savefiles_in_content_dir`), else the layout where most of the platform's ROMs already have a
   save (`{core}`: any core's folder), else the first layout. The Emulators page shows only the
-  folder (a `{core}` one as real folders: each core the platform's launch options use, else the
-  core folders already holding its saves, else the parent folder; `SaveLocationGuesser.coreFolders`); its Change menu lists each layout with a path preview (the guess marked "Detected") plus
+  folder (for RetroArch-style apps, per core, see above; in the app-level Change menu a `{core}`
+  one as real folders: each core the platform's launch options use, else the core folders
+  already holding its saves, else the parent folder; `SaveLocationGuesser.coreFolders`); its Change menu lists each layout with a path preview (the guess marked "Detected") plus
   Browse. A browsed folder on a per-ROM layout switches to the first layout that has a single folder.
 - **Per-game tracking** (game menu, Start in the picker; `game_tracking` table, device-local, JSON
   `GameTracking`): definition entries switched on/off for this game (overriding the emulator setup's
@@ -306,7 +318,7 @@ makes a slot with identical content active, else stores a "Recovered" slot, so n
 overwritten. An open picker re-syncs when the folder changes.
 
 ### Database
-Room, version 2. Unreleased: schema changes bump the version and just rebuild the DB
+Room, version 3. Unreleased: schema changes bump the version and just rebuild the DB
 (`fallbackToDestructiveMigration()`, which wipes the setup and each device's active slots; slots are
 rebuilt from the slot folder). The DataStore's `setup_done` survives that, so `SaveSlotsApp`
 opens the DB before the config autosave starts and, if it was rebuilt, restores the setup from the
@@ -314,7 +326,7 @@ config file (failing that, it clears `setup_done` so the wizard runs); otherwise
 write the empty setup over the config. Old formats need no support. From the
 first release on, write a real `Migration` for every schema change.
 `active_slots(gameKey, location, slotId, hash)`, `save_slots(id, gameKey, slotName, createdAt, lastModifiedAt, contentHash, definitionId, appPackage, appName)`,
-`game_tracking`, `emulator_setups(platform, packageName, …)`, `launcher_profiles(id, launcherId, platform, sourceLabel, …)` (the launcher names it: ES-DE's label is
+`game_tracking`, `emulator_setups(platform, packageName, …)`, `core_overrides(platform, packageName, core, layoutId, baseDir)`, `launcher_profiles(id, launcherId, platform, sourceLabel, …)` (the launcher names it: ES-DE's label is
 computed at write time),
 `launch_rules(key, platform, targetComponent, appLabel)` — see `SaveSlotEntity.kt`. The config file
 is format 1 (`ConfigStore.VERSION`); a file in another format isn't read.

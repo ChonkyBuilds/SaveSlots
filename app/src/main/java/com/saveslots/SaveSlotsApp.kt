@@ -60,7 +60,7 @@ class SaveSlotsApp : Application() {
     val saveSets by lazy { SaveSetManager() }
     val locationGuesser by lazy { SaveLocationGuesser(saveSets) }
     /** How each emulator app keeps each platform's saves (Setup → Emulators), for every launcher. */
-    val emulatorSetups by lazy { EmulatorSetups(database.emulatorSetupDao(), definitions, locationGuesser) }
+    val emulatorSetups by lazy { EmulatorSetups(database.emulatorSetupDao(), database.coreOverrideDao(), definitions, locationGuesser) }
     val saveInfo by lazy { SaveInfoService() }
     val emulatorLauncher by lazy { EmulatorLauncher() }
 
@@ -136,9 +136,9 @@ class SaveSlotsApp : Application() {
         setupDone.flatMapLatest { done ->
             if (done != true) emptyFlow()
             else combine(
-                emulatorSetups.all(), launcherProfiles.all(), database.launchRuleDao().all(),
+                emulatorSetups.all(), emulatorSetups.overrides(), launcherProfiles.all(), database.launchRuleDao().all(),
                 database.saveSlotDao().allTracking(), prefs.portable
-            ) { _, _, _, _, _ -> }
+            ) { _ -> }
                 .combine(prefs.rootDir) { _, root -> root }
                 // Paused → null, which replaces a save still pending (debounce keeps only the last).
                 .combine(configPaused) { root, paused -> root.takeUnless { paused } }

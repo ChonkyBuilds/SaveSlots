@@ -19,6 +19,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.saveslots.launcher.SetupHost
 import com.saveslots.ui.input.focusRing
@@ -38,6 +39,7 @@ fun EmulatorsPage(
 ) {
     val s by vm.state.collectAsState()
     var folderMenuFor by remember { mutableStateOf<EmulatorRowUi?>(null) }
+    var coreMenuFor by remember { mutableStateOf<Pair<EmulatorRowUi, CoreRowUi>?>(null) }
     var showAddApp by remember { mutableStateOf(false) }
     LaunchedEffect(s.message) { s.message?.let { host.showMessage(it); vm.clearMessage() } }
 
@@ -80,7 +82,7 @@ fun EmulatorsPage(
                     )
                 }
                 items(platform.rows, key = { "r-${it.platform}-${it.packageName}" }) { row ->
-                    EmulatorCard(row, vm, onChangeFolder = { folderMenuFor = row })
+                    EmulatorCard(row, vm, onChangeFolder = { folderMenuFor = row }, onChangeCore = { coreMenuFor = row to it })
                 }
             }
             if (s.hiddenPlatforms > 0 || s.showAll) {
@@ -115,6 +117,18 @@ fun EmulatorsPage(
             onDismiss = { folderMenuFor = null }
         )
     }
+    coreMenuFor?.let { (row, core) ->
+        SaveFolderMenu(
+            title = "${row.appLabel} · ${core.name} · ${row.platform}", current = core.folder, locations = core.locations,
+            canBrowse = row.canBrowse,
+            onPick = { vm.setCoreLocation(row.platform, row.packageName, core.core, it.layoutId, it.baseDir); coreMenuFor = null },
+            onBrowse = {
+                coreMenuFor = null
+                host.pickFolder { dir -> vm.setCoreBaseDir(row.platform, row.packageName, core.core, dir) }
+            },
+            onDismiss = { coreMenuFor = null }
+        )
+    }
     if (showAddApp) {
         AddEmulatorDialog(
             s, vm,
@@ -125,7 +139,9 @@ fun EmulatorsPage(
 }
 
 @Composable
-private fun EmulatorCard(r: EmulatorRowUi, vm: EmulatorsViewModel, onChangeFolder: () -> Unit) {
+private fun EmulatorCard(
+    r: EmulatorRowUi, vm: EmulatorsViewModel, onChangeFolder: () -> Unit, onChangeCore: (CoreRowUi) -> Unit
+) {
     val attention = r.setUp && !r.confirmed
     Column(
         Modifier
@@ -151,10 +167,17 @@ private fun EmulatorCard(r: EmulatorRowUi, vm: EmulatorsViewModel, onChangeFolde
                     color = TextSecondary, style = MaterialTheme.typography.bodySmall
                 )
                 SmallButton("Set up with this folder") { vm.setUp(r.platform, r.packageName) }
+                CoreList(r, onChange = null)
             }
             else -> {
-                Text("Saves like ${r.definitionName}", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-                r.folder?.let { FolderRow("Save folder", it, onChangeFolder) }
+                if (r.strategyLine != null) {
+                    // An app with libretro cores: its setting in short, then each core's folder (changeable per core).
+                    ChangeRow("Saves like ${r.definitionName} · ${r.strategyLine}", onChangeFolder)
+                    CoreList(r, onChange = onChangeCore)
+                } else {
+                    Text("Saves like ${r.definitionName}", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    r.folder?.let { FolderRow("Save folder", it, onChangeFolder) }
+                }
                 r.optionals.forEach { opt ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -179,6 +202,65 @@ private fun EmulatorCard(r: EmulatorRowUi, vm: EmulatorsViewModel, onChangeFolde
             TextButton(onClick = { vm.remove(r.platform, r.packageName) }, modifier = Modifier.focusRing(CircleShape)) {
                 Text("Forget this setup", color = TextSecondary)
             }
+        }
+    }
+}
+
+/** One line with a Change action at its end. */
+@Composable
+private fun ChangeRow(text: String, onChange: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().focusRing().clickable(onClick = onChange).padding(4.dp)
+    ) {
+        Text(text, color = TextPrimary, modifier = Modifier.weight(1f))
+        Text("Change", color = AccentCyan, modifier = Modifier.padding(horizontal = 8.dp))
+    }
+}
+
+/**
+ * A RetroArch-style app's cores: name (▶ marks the one a launcher runs through SaveSlots), save
+ * folder, and the platform's games with a save there. Cores in use (or with their own setting)
+ * are listed; the others ES-DE offers (installed or not, which can't be seen) are folded behind
+ * "Show all N cores". Each line opens the core's own save setting ([onChange]; null before the
+ * app is set up). A core with its own setting shows its folder in cyan.
+ */
+@Composable
+private fun CoreList(r: EmulatorRowUi, onChange: ((CoreRowUi) -> Unit)?) {
+    val cores = r.cores
+    if (cores.isEmpty()) return
+    var showAll by remember(r.platform, r.packageName) { mutableStateOf(false) }
+    val relevant = cores.filter { it.used || it.overridden || it.saves > 0 }
+    val shown = if (showAll) cores else relevant
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp)) {
+        if (relevant.isEmpty() && !showAll)
+            Text("No core in use found yet", color = TextSecondary, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp))
+        shown.forEach { core ->
+            val used = core.used || core.saves > 0
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+                    .let { if (onChange != null) it.focusRing().clickable { onChange(core) } else it }
+                    .padding(horizontal = 4.dp, vertical = 3.dp)
+            ) {
+                val small = MaterialTheme.typography.bodySmall
+                Text(core.name + (core.launchedBy?.let { "  ▶ via $it" } ?: ""),
+                    color = if (used) TextPrimary else TextSecondary, style = small,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.34f))
+                Text(core.folder + if (core.overridden) "  (own setting)" else "",
+                    color = if (core.overridden) AccentCyan else TextSecondary, style = small, fontFamily = FontFamily.Monospace,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.52f))
+                Text(if (core.saves == 1) "1 save" else "${core.saves} saves", color = TextSecondary, style = small,
+                    maxLines = 1, modifier = Modifier.weight(0.14f))
+            }
+        }
+        if (cores.size > relevant.size) {
+            Text(
+                if (showAll) "Show only cores in use" else "Show all ${cores.size} cores",
+                color = AccentCyan, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.focusRing().clickable { showAll = !showAll }.padding(horizontal = 4.dp, vertical = 4.dp)
+            )
         }
     }
 }

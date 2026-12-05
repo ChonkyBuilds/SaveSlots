@@ -9,9 +9,18 @@ data class PlatformInfo(
     val fullName: String,
     /** Lowercase, without the dot. */
     val extensions: Set<String>,
+    /** ES-DE's commands for it, in ES-DE's order of preference. */
+    val commands: List<PlatformCommand>
+) {
     /** The emulators ES-DE offers for it ([Platforms.emulatorComponents] has their activities), in ES-DE's order. */
-    val emulators: List<String>
-)
+    val emulators: List<String> get() = commands.map { it.emulator }.distinct()
+}
+
+/**
+ * One of ES-DE's ways to run a platform: its label ("Gambatte"), its emulator (ES-DE's name, e.g.
+ * "RETROARCH") and, for a libretro core, the core's file id ("gambatte", as a launch names it).
+ */
+data class PlatformCommand(val label: String, val emulator: String, val core: String?)
 
 /**
  * The platforms SaveSlots knows, with display names and the emulator apps that run them: a
@@ -34,6 +43,16 @@ class Platforms(systems: List<PlatformInfo>, emulatorComponents: Map<String, Lis
 
     /** The platform [extension] (lowercase, no dot) belongs to, if it belongs to exactly one. */
     fun soleOwner(extension: String): String? = extensionOwners[extension]?.singleOrNull()
+
+    /**
+     * The libretro cores ES-DE offers for [platform] on the app [packageName] (RetroArch and its
+     * builds): (core file id, ES-DE's label), in ES-DE's order. Says nothing about which are
+     * installed: that's in RetroArch's private storage.
+     */
+    fun cores(platform: String, packageName: String): List<Pair<String, String>> =
+        byName[platform]?.commands.orEmpty()
+            .filter { c -> c.core != null && components[c.emulator].orEmpty().any { it.substringBefore('/') == packageName } }
+            .map { it.core!! to it.label }.distinctBy { it.first }
 
     /** Activities ("package/class") of the apps that run [platform], in ES-DE's order of preference. */
     fun emulatorComponents(platform: String): List<String> =
@@ -76,7 +95,10 @@ class Platforms(systems: List<PlatformInfo>, emulatorComponents: Map<String, Lis
                         name = s.getString("name"),
                         fullName = s.getString("fullName"),
                         extensions = (0 until ext.length()).map { ext.getString(it) }.toSet(),
-                        emulators = (0 until commands.length()).map { commands.getJSONObject(it).getString("emulator") }.distinct()
+                        commands = (0 until commands.length()).map { commands.getJSONObject(it) }.map { c ->
+                            PlatformCommand(c.getString("label"), c.getString("emulator"),
+                                c.optString("core").takeIf { it.isNotEmpty() })
+                        }
                     )
                 }
             }

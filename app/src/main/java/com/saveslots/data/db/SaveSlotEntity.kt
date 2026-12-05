@@ -97,6 +97,21 @@ data class EmulatorSetupEntity(
 }
 
 /**
+ * One libretro core of an app (RetroArch) keeping a platform's saves differently from the app's
+ * setup ([EmulatorSetupEntity]), e.g. a core with RetroArch's per-core override of its save
+ * folder. [core] is the core's file id ("gambatte"), as launches name it; a launch with that core
+ * uses [layoutId] + [baseDir] instead of the setup's. Set in Setup → Emulators.
+ */
+@Entity(tableName = "core_overrides", primaryKeys = ["platform", "packageName", "core"])
+data class CoreOverrideEntity(
+    val platform: String,
+    val packageName: String,
+    val core: String,
+    val layoutId: String,
+    val baseDir: String               // may keep {core}, resolved per launch
+)
+
+/**
  * A launch option a launcher integration writes into its launcher (ES-DE: a "SaveSlots: …"
  * alternative emulator): one emulator app for one platform. [id] ("nds/drastic") comes back in a
  * launch's SS_PROFILE extra; integrations other than ES-DE prefix theirs ("<launcherId>:…").

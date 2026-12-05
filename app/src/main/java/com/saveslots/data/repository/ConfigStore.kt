@@ -3,6 +3,7 @@ package com.saveslots.data.repository
 import android.util.Log
 import androidx.room.withTransaction
 import com.saveslots.data.db.AppDatabase
+import com.saveslots.data.db.CoreOverrideEntity
 import com.saveslots.data.db.GameTrackingEntity
 import com.saveslots.data.db.LaunchRuleEntity
 import com.saveslots.data.db.EmulatorSetupEntity
@@ -46,6 +47,10 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
             .put("savedAt", System.currentTimeMillis())
             .put("settings", prefs.portable.first())
             .put("emulatorSetups", JSONArray(db.emulatorSetupDao().allNow().map(::setupJson)))
+            .put("coreOverrides", JSONArray(db.coreOverrideDao().allNow().map {
+                JSONObject().put("platform", it.platform).put("packageName", it.packageName).put("core", it.core)
+                    .put("layoutId", it.layoutId).put("baseDir", it.baseDir)
+            }))
             .put("launcherProfiles", JSONArray(db.launcherProfileDao().allNow().map(::profileJson)))
             .put("launchRules", JSONArray(db.launchRuleDao().allNow().map {
                 JSONObject().put("key", it.key).put("platform", it.platform)
@@ -71,7 +76,7 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
      */
     suspend fun restore(root: File): Boolean {
         val j = read(root) ?: return false
-        val (setups, profiles, rules, tracking) = runCatching {
+        val (setups, profiles, rules, tracking, overrides) = runCatching {
             Parsed(
                 j.getJSONArray("emulatorSetups").objects().map(::setupOf),
                 j.getJSONArray("launcherProfiles").objects().map(::profileOf),
@@ -80,12 +85,19 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
                         it.getString("appLabel"))
                 },
                 j.getJSONArray("gameTracking").objects()
-                    .map { GameTrackingEntity(it.getString("gameKey"), it.getJSONObject("tracking").toString()) }
+                    .map { GameTrackingEntity(it.getString("gameKey"), it.getJSONObject("tracking").toString()) },
+                // Optional: none is no overrides (and the file this device has now predates them).
+                j.optJSONArray("coreOverrides").objects().map {
+                    CoreOverrideEntity(it.getString("platform"), it.getString("packageName"), it.getString("core"),
+                        it.getString("layoutId"), it.getString("baseDir"))
+                }
             )
         }.getOrElse { e -> Log.e(TAG, "Config file ${file(root)} can't be read", e); return false }
         db.withTransaction {
             db.emulatorSetupDao().deleteAll()
             setups.forEach { db.emulatorSetupDao().upsert(it) }
+            db.coreOverrideDao().deleteAll()
+            overrides.forEach { db.coreOverrideDao().upsert(it) }
             db.launcherProfileDao().deleteAll()
             profiles.forEach { db.launcherProfileDao().upsert(it) }
             db.launchRuleDao().deleteAll()
@@ -99,7 +111,8 @@ class ConfigStore(private val db: AppDatabase, private val prefs: AppPreferences
 
     private data class Parsed(
         val setups: List<EmulatorSetupEntity>, val profiles: List<LauncherProfileEntity>,
-        val rules: List<LaunchRuleEntity>, val tracking: List<GameTrackingEntity>
+        val rules: List<LaunchRuleEntity>, val tracking: List<GameTrackingEntity>,
+        val overrides: List<CoreOverrideEntity>
     )
 
     /** The config file's JSON, or null if there's none in this [VERSION]. */

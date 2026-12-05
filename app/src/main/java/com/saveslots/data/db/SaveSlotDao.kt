@@ -117,6 +117,32 @@ interface EmulatorSetupDao {
 }
 
 @Dao
+interface CoreOverrideDao {
+
+    @Query("SELECT * FROM core_overrides ORDER BY platform, packageName, core")
+    fun all(): Flow<List<CoreOverrideEntity>>
+
+    @Query("SELECT * FROM core_overrides ORDER BY platform, packageName, core")
+    suspend fun allNow(): List<CoreOverrideEntity>
+
+    @Query("SELECT * FROM core_overrides WHERE platform = :platform AND packageName = :packageName AND core = :core")
+    suspend fun get(platform: String, packageName: String, core: String): CoreOverrideEntity?
+
+    @Upsert
+    suspend fun upsert(override: CoreOverrideEntity)
+
+    @Query("DELETE FROM core_overrides WHERE platform = :platform AND packageName = :packageName AND core = :core")
+    suspend fun delete(platform: String, packageName: String, core: String)
+
+    /** The app's setup for the platform is gone: so are its cores' overrides. */
+    @Query("DELETE FROM core_overrides WHERE platform = :platform AND packageName = :packageName")
+    suspend fun deleteFor(platform: String, packageName: String)
+
+    @Query("DELETE FROM core_overrides")
+    suspend fun deleteAll()
+}
+
+@Dao
 interface LauncherProfileDao {
 
     @Query("SELECT * FROM launcher_profiles ORDER BY platform, id")

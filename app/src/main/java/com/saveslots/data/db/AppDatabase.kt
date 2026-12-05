@@ -10,13 +10,14 @@ import androidx.room.RoomDatabase
  */
 @Database(
     entities = [ActiveSlotEntity::class, SaveSlotEntity::class, GameTrackingEntity::class, LaunchRuleEntity::class,
-        EmulatorSetupEntity::class, LauncherProfileEntity::class],
-    version = 2,
+        EmulatorSetupEntity::class, CoreOverrideEntity::class, LauncherProfileEntity::class],
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun saveSlotDao(): SaveSlotDao
     abstract fun launchRuleDao(): LaunchRuleDao
     abstract fun emulatorSetupDao(): EmulatorSetupDao
+    abstract fun coreOverrideDao(): CoreOverrideDao
     abstract fun launcherProfileDao(): LauncherProfileDao
 }

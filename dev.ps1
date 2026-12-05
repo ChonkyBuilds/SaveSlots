@@ -91,7 +91,8 @@ function Inspect {
 }
 
 # Regenerate app/src/main/assets/platforms/platforms.json from the ES-DE installed on the device:
-# its bundled es_systems.xml + es_find_rules.xml (system names, extensions, emulator packages).
+# its bundled es_systems.xml + es_find_rules.xml (system names, extensions, emulator packages,
+# and each RetroArch command's core).
 # SaveSlots ships this snapshot so nothing outside launcher/esde needs ES-DE installed.
 # ES-DE is MIT-licensed; its notice is in ES-DE-LICENSE.txt next to the snapshot.
 function Platforms {
@@ -115,7 +116,12 @@ function Platforms {
         $ext = @($sys.extension.Split(' ') | Where-Object { $_ } | ForEach-Object { $_.TrimStart('.').ToLower() } | Where-Object { $_ } | Select-Object -Unique)
         $emus = @($sys.command | ForEach-Object {
             $text = if ($_ -is [string]) { $_ } else { $_.'#text' }
-            if ($text -match '%EMULATOR_([A-Za-z0-9_-]+)%') { '{"label": ' + (Q $_.label) + ', "emulator": ' + (Q $Matches[1]) + '}' }
+            if ($text -match '%EMULATOR_([A-Za-z0-9_-]+)%') {
+                $entry = '{"label": ' + (Q $_.label) + ', "emulator": ' + (Q $Matches[1])
+                # A libretro core (RetroArch): its file id, which launches carry too.
+                if ($text -match '/cores/(\S+?)_libretro_android\.so') { $entry += ', "core": ' + (Q $Matches[1]) }
+                $entry + '}'
+            }
         })
         $lines += '    {"name": ' + (Q $sys.name) + ', "fullName": ' + (Q $sys.fullname) + ', "extensions": ' + (Arr $ext) +
             ', "commands": [' + ($emus -join ', ') + ']}'

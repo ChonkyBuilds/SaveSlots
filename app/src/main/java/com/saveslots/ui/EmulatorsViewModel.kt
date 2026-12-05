@@ -5,10 +5,12 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.saveslots.SaveSlotsApp
+import com.saveslots.data.db.CoreOverrideEntity
 import com.saveslots.data.db.EmulatorSetupEntity
 import com.saveslots.data.model.EmulatorDefinition
 import com.saveslots.domain.InstalledApp
 import com.saveslots.domain.LocationGuess
+import com.saveslots.domain.RetroArchHistory
 import com.saveslots.domain.RomIdentity
 import com.saveslots.domain.SaveLocation
 import com.saveslots.domain.layoutForFolder
@@ -48,7 +50,28 @@ data class EmulatorRowUi(
     val locations: List<LocationChoiceUi>,  // the "Change" menu (without Browse)
     val canBrowse: Boolean,
     val optionals: List<OptionalUi>,
-    val detected: String?
+    val detected: String?,
+    /** An app with libretro cores (RetroArch): its setup in short ("one folder per core"), null otherwise. */
+    val strategyLine: String? = null,
+    /** …and its cores for the platform, each with where its saves are (empty while being worked out). */
+    val cores: List<CoreRowUi> = emptyList()
+)
+
+/**
+ * One libretro core of a RetroArch-style row: listed because ES-DE offers it for the platform
+ * (the bundled snapshot; whether it's installed can't be seen), or because it's in use ([used]).
+ */
+data class CoreRowUi(
+    val core: String,                     // core file id ("gambatte"), as launches name it
+    val name: String,                     // RetroArch's name for it ("Gambatte")
+    val folder: String,                   // where its saves are, short
+    val saves: Int,                       // the platform's games with a save there
+    /** The launcher whose launch option runs the platform with this core through SaveSlots ("ES-DE"), if any. */
+    val launchedBy: String?,
+    /** Known to be used: a launch option, RetroArch's history, or saves in its folder. Unused ones are folded away. */
+    val used: Boolean,
+    val overridden: Boolean,              // its own save setting, not the app's
+    val locations: List<LocationChoiceUi> // its Change menu: first "same as the app's setting" (layoutId "")
 )
 
 data class OptionalUi(val index: Int, val label: String, val enabled: Boolean)
@@ -76,10 +99,13 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
     /** Per platform + package: a per-core location's base folder → the folders it stands for (see [describe]). */
     private val coreFolders = mutableMapOf<Pair<String, String>, Map<String, List<String>>>()
     private val pending = mutableSetOf<Pair<String, String>>()
+    /** Per platform + package, for apps with libretro cores: the core rows (see [coreRows]). */
+    private val coreInfo = mutableMapOf<Pair<String, String>, List<CoreRowUi>>()
 
     init {
         viewModelScope.launch { reload() }
         c.emulatorSetups.all().onEach { rebuild() }.launchIn(viewModelScope)
+        c.emulatorSetups.overrides().onEach { rebuild() }.launchIn(viewModelScope)
     }
 
     /** Re-reads installed apps, definitions and the launchers' games. */
@@ -140,7 +166,8 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
         val layout = setup?.let { s -> def?.layout(s.layoutId) }
         val current = setup?.takeIf { it.hasDefinition }?.let { SaveLocation(it.layoutId, it.baseDir) }
         return EmulatorRowUi(
-            platform = platform, packageName = pkg, appLabel = label ?: pkg, installed = label != null,
+            platform = platform, packageName = pkg, appLabel = label ?: pkg,
+            installed = label != null,
             definitionName = def?.name,
             setUp = setup != null,
             confirmed = setup?.confirmed == true,
@@ -154,8 +181,83 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
             canBrowse = def?.layouts?.any { !it.isPerRom } == true,
             optionals = layout?.entries?.withIndex()?.filter { it.value.optionalLabel != null }
                 ?.map { (i, e) -> OptionalUi(i, e.optionalLabel!!, i in setup?.enabledOptionalSet.orEmpty()) }.orEmpty(),
-            detected = detected[platform to pkg]
+            // Per-core rows show their own save counts.
+            detected = detected[platform to pkg].takeIf { def?.cores.isNullOrEmpty() },
+            strategyLine = def?.takeIf { it.cores.isNotEmpty() }
+                ?.let { d -> (current ?: info?.second?.location)?.let { short(d, it) } },
+            cores = if (def?.cores.isNullOrEmpty()) emptyList() else coreInfo[platform to pkg].orEmpty()
         )
+    }
+
+    /** A setup in short, for the line above a RetroArch-style row's cores. */
+    private fun short(def: EmulatorDefinition, loc: SaveLocation): String = when {
+        EmulatorDefinition.CORE_VAR in loc.baseDir -> "one folder per core"
+        def.layout(loc.layoutId)?.isPerRom == true -> "next to each ROM"
+        else -> "one folder: ${shortPath(loc.baseDir)}"
+    }
+
+    /** A concrete save folder for a core row: shared storage's prefix left out, per-ROM layouts in words. */
+    private fun coreFolder(def: EmulatorDefinition, layoutId: String, base: String): String =
+        if (def.layout(layoutId)?.isPerRom == true) "Next to each ROM" else shortPath(base)
+
+    private fun shortPath(path: String) = path.removePrefix("/storage/emulated/0/")
+
+    /**
+     * A RetroArch-style row's cores: every core ES-DE offers for the platform on this app (the
+     * bundled snapshot), plus any other one in use; those in use first (a launch option, then
+     * RetroArch's history, then saves found in a core folder), the rest in ES-DE's order. Each
+     * with where its saves are (its override, else [app]: the setup or, before there is one, the
+     * guess) and how many of [roms] have a save there. Does file IO.
+     */
+    private suspend fun coreRows(
+        def: EmulatorDefinition, platform: String, pkg: String, savesLike: String,
+        app: SaveLocation, defaults: List<SaveLocation>, roms: List<File>
+    ): List<CoreRowUi> {
+        val g = c.locationGuesser
+        val catalog = (c.platforms.cores(platform, pkg) + c.platforms.cores(platform, savesLike)).distinctBy { it.first }
+        val launcherNames = c.launchers.all.associate { it.id to it.name }
+        // The core a launch option loads is in its command (…/cores/gambatte_libretro_android.so).
+        val launchedBy = c.launcherProfiles.allNow().filter { it.platform == platform && it.packageName == pkg }
+            .mapNotNull { p -> EmulatorDefinition.coreId(p.command)?.let { it to (launcherNames[p.launcherId] ?: p.launcherId) } }
+            .groupBy({ it.first }, { it.second }).mapValues { (_, names) -> names.distinct().joinToString(", ") }
+        val fromHistory = RetroArchHistory.coresFor(pkg, roms)
+        val coreLayout = (listOf(app) + defaults).firstOrNull { EmulatorDefinition.CORE_VAR in it.baseDir }
+        val fromSaves = coreLayout?.let { g.coreFolders(def, it, emptyList(), platform, roms) }.orEmpty()
+            .map { coreIdOf(def, catalog, File(it).name) }
+        val used = (launchedBy.keys + fromHistory + fromSaves).distinct()   // strongest evidence first
+        val order = used + catalog.map { it.first }.filter { it !in used }
+        val overrides = c.emulatorSetups.overridesNow()
+            .filter { it.platform == platform && it.packageName == pkg }.associateBy { it.core }
+        val appName = apps.firstOrNull { it.packageName == pkg }?.label ?: def.name
+
+        return order.map { core ->
+            val own = overrides[core]?.let { SaveLocation(it.layoutId, it.baseDir) }
+            val loc = own ?: app
+            val base = g.resolveCore(def, loc.baseDir, core)
+            fun preview(l: SaveLocation) = coreFolder(def, l.layoutId, g.resolveCore(def, l.baseDir, core))
+            CoreRowUi(
+                core = core,
+                name = def.cores[core] ?: catalog.firstOrNull { it.first == core }?.second ?: core,
+                folder = coreFolder(def, loc.layoutId, base),
+                saves = g.countExisting(def, SaveLocation(loc.layoutId, base), platform, roms),
+                launchedBy = launchedBy[core],
+                used = core in used,
+                overridden = own != null,
+                locations = listOf(LocationChoiceUi("", "", "Same as $appName's setting", preview(app), own == null, null)) +
+                    (defaults + listOfNotNull(own)).distinct().map { d ->
+                        LocationChoiceUi(d.layoutId, d.baseDir, def.layout(d.layoutId)?.label ?: d.layoutId,
+                            preview(d), d == own, null)
+                    }
+            )
+        }
+    }
+
+    /** The core a RetroArch save folder is named after: by RetroArch's names, else ES-DE's labels, else the folder name. */
+    private fun coreIdOf(def: EmulatorDefinition, catalog: List<Pair<String, String>>, folder: String): String {
+        fun norm(s: String) = s.lowercase().filter(Char::isLetterOrDigit)
+        return def.cores.entries.firstOrNull { norm(it.value) == norm(folder) }?.key
+            ?: catalog.firstOrNull { norm(it.second) == norm(folder) }?.first
+            ?: folder
     }
 
     /** The "Change" menu: each layout at its default folder, plus the guess and the current one if they're neither. */
@@ -212,13 +314,16 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
                 val folders = (info.first + info.second.location + listOfNotNull(current))
                     .filter { EmulatorDefinition.CORE_VAR in it.baseDir }.distinct()
                     .associate { it.baseDir to c.locationGuesser.coreFolders(def, it, cores, platform, list) }
-                Located(info, count, list.size, folders)
+                val coreRows = if (def.cores.isEmpty()) emptyList()
+                    else coreRows(def, platform, pkg, savesLike, current ?: info.second.location, info.first, list)
+                Located(info, count, list.size, folders, coreRows)
             }
             pending -= platform to pkg
             if (result == null) return@launch
-            val (info, count, total, folders) = result
+            val (info, count, total, folders, coreRows) = result
             locationInfo[platform to pkg] = info
             coreFolders[platform to pkg] = folders
+            coreInfo[platform to pkg] = coreRows
             if (count != null) detected[platform to pkg] = "Existing saves found for $count of $total games"
             else detected.remove(platform to pkg)
             rebuild()
@@ -253,6 +358,30 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
         val layout = c.emulatorSetups.definitionOf(s)?.layoutForFolder(s.layoutId) ?: return@edit s
         if (layout.id == s.layoutId) s.copy(baseDir = dir)
         else s.copy(layoutId = layout.id, baseDir = dir, enabledOptional = "")
+    }
+
+    /**
+     * A choice from a core's save-folder menu: its own layout + folder, or (empty [layoutId])
+     * back to the app's setting. Makes the app's setup confirmed too: the user looked at it.
+     */
+    fun setCoreLocation(platform: String, pkg: String, core: String, layoutId: String, baseDir: String) =
+        viewModelScope.launch {
+            val setup = c.emulatorSetups.get(platform, pkg) ?: return@launch
+            runCatching {
+                if (layoutId.isEmpty() || (layoutId == setup.layoutId && baseDir == setup.baseDir))
+                    c.emulatorSetups.removeOverride(platform, pkg, core)
+                else c.emulatorSetups.setOverride(CoreOverrideEntity(platform, pkg, core, layoutId, baseDir))
+            }.onFailure { Log.e(TAG, "Saving the core's save setting failed", it) }
+            if (!setup.confirmed) c.emulatorSetups.upsert(setup.copy(confirmed = true))
+            locationInfo.remove(platform to pkg)   // recount where it looks now
+            rebuild()
+        }
+
+    /** A browsed folder for one core; a per-ROM layout has no single folder, so it switches to one that has. */
+    fun setCoreBaseDir(platform: String, pkg: String, core: String, dir: String) = viewModelScope.launch {
+        val setup = c.emulatorSetups.get(platform, pkg) ?: return@launch
+        val layout = c.emulatorSetups.definitionOf(setup)?.layoutForFolder(setup.layoutId) ?: return@launch
+        setCoreLocation(platform, pkg, core, layout.id, dir)
     }
 
     fun setOptional(platform: String, pkg: String, index: Int, on: Boolean) = edit(platform, pkg) { s ->
@@ -294,7 +423,7 @@ class EmulatorsViewModel(app: Application) : AndroidViewModel(app) {
 
     private data class Located(
         val info: Pair<List<SaveLocation>, LocationGuess>, val count: Int?, val total: Int,
-        val coreFolders: Map<String, List<String>>
+        val coreFolders: Map<String, List<String>>, val coreRows: List<CoreRowUi>
     )
 
     private companion object {
