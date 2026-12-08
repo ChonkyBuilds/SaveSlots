@@ -1,11 +1,14 @@
 # Developing SaveSlots
 
 Package `com.saveslots`, entry point `com.saveslots/.MainActivity`. Architecture and design notes
-are in [`CLAUDE.md`](../CLAUDE.md); launcher support in [`LAUNCHERS.md`](LAUNCHERS.md).
+are in [`CLAUDE.md`](../CLAUDE.md); launcher support in [`LAUNCHERS.md`](LAUNCHERS.md); building
+the APK and releases in [`BUILDING.md`](BUILDING.md). What the app does for users is in the
+[`README`](../README.md).
 
 ## Requirements
 
-- Android Studio (its bundled JDK is used for builds: Gradle/AGP here needs Java 17+).
+- The build requirements in [`BUILDING.md`](BUILDING.md): Android Studio (its bundled JDK is used
+  for builds: Gradle/AGP here needs Java 17+) and the Android SDK.
 - An Android 11+ device with USB or wireless debugging enabled (Developer options).
 - Optional: ES-DE and an emulator on the device to test real launches.
 
@@ -67,36 +70,12 @@ On other platforms, the equivalents are `./gradlew installDebug` plus the `adb` 
 
 - Some handhelds drop logcat lines below error level, so the app's diagnostic logs use `Log.e`.
 - Use a debug build for breakpoints: release builds are minified by R8.
+- A command-line build that hangs with ~0 CPU is usually blocked by Android Studio's Gradle
+  daemon: close Studio or run `.\gradlew --stop`.
 - Slot files live in a normal folder (default `/storage/emulated/0/SaveSlots/saves`), so they can be
   inspected directly with `adb shell` (`dev.ps1 inspect`).
 
-## Release signing
+## Building and releasing
 
-Release builds are signed with a key kept outside the repo, in
-`~/.saveslots-signing/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`,
-`keyPassword`). Without that file the release APK is unsigned and won't install; create your own
-keystore (Android Studio → Build → Generate Signed App Bundle / APK) to build one.
-
-The version comes from `-PappVersion=MAJOR.MINOR[.PATCH]` (default `1.0`); the version code is
-derived from it (`1.2` → 1002000), so each later release installs as an update. In PowerShell,
-quote it: `.\gradlew.bat assembleRelease '-PappVersion=1.2'`.
-
-## Releases (GitHub Actions)
-
-`.github/workflows/release.yml` builds a signed APK when a version tag is pushed:
-
-```bash
-git tag v1.2
-git push origin v1.2
-```
-
-It builds with `-PappVersion=1.2` and attaches `SaveSlots_v1.2.apk` to a **draft** release with
-generated notes; review it on the Releases page and publish it. Running the workflow by hand
-(Actions → Release → Run workflow) makes a test build, kept as a workflow artifact, without a
-release.
-
-In CI the key comes from repository secrets (Settings → Secrets and variables → Actions), passed
-to the build as environment variables: `SAVESLOTS_KEYSTORE_BASE64` (the `.jks`, base64-encoded),
-`SAVESLOTS_STORE_PASSWORD`, `SAVESLOTS_KEY_ALIAS`, `SAVESLOTS_KEY_PASSWORD`. Without them the
-workflow fails instead of releasing an unsigned APK. Locally, the same variables (with
-`SAVESLOTS_KEYSTORE` = the `.jks` path) work when there is no `keystore.properties`.
+Build requirements, release builds, signing and the GitHub release workflow are in
+[`BUILDING.md`](BUILDING.md).
